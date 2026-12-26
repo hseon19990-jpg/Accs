@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ACCSCHEEP | حسابات رخيصة وموثوقة</title>
+<meta name="description" content="ACCSCHEEP متجر حسابات واشتراكات رقمية بأسعار رخيصة. شحن الرصيد بالعملات الرقمية وتسليم فوري.">
+<meta name="claude:search" content="Arabic online store named ACCSCHEEP selling digital accounts and subscriptions for points. Four sections: home, accounts catalog with search and filters, balance top-up with crypto wallets, and support with FAQ. Buying requires Google sign-in, currently a demo mode. Resembles ACCSZONE or ACCSMARKET.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f7;--surface:#fff;--ink:#13203a;--muted:#5b6882;--line:#d8e0ec;--accent:#2c59f5;--accent-ink:#fff;--pt:#b86e00;--pt-bg:#fff1d6;--ok:#12805c;--warn-bg:#fff6dc;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1626;--surface:#17223a;--ink:#e8eefb;--muted:#9aa8c4;--line:#27365a;--accent:#6b8cff;--accent-ink:#0e1626;--pt:#ffc457;--pt-bg:#3a2e12;--ok:#4fd1a1;--warn-bg:#3a2e12;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1626;--surface:#17223a;--ink:#e8eefb;--muted:#9aa8c4;--line:#27365a;--accent:#6b8cff;--accent-ink:#0e1626;--pt:#ffc457;--pt-bg:#3a2e12;--ok:#4fd1a1;--warn-bg:#3a2e12;color-scheme:dark}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans Arabic",Tahoma,"Segoe UI",Arial,sans-serif;line-height:1.7}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1080px;margin:0 auto;padding:0 16px}
+header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:60px;flex-wrap:wrap;padding:6px 0}
+.brand{font-weight:700;font-size:1.3rem;letter-spacing:.5px;text-decoration:none;color:var(--ink);direction:ltr}
+.brand span{color:var(--accent)}
+nav{display:flex;gap:4px;order:3;width:100%;overflow-x:auto}
+nav a{padding:6px 14px;border-radius:8px;text-decoration:none;color:var(--muted);white-space:nowrap}
+nav a[aria-current="page"]{background:var(--ink);color:var(--bg)}
+@media(min-width:760px){nav{order:0;width:auto}}
+.btn{font:inherit;font-weight:500;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:8px 14px;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn svg{width:18px;height:18px}
+.user{display:flex;align-items:center;gap:8px}
+.bal{background:var(--pt-bg);color:var(--pt);font-weight:700;padding:4px 10px;border-radius:6px}
+.demo{background:var(--warn-bg);color:var(--ink);font-size:.9rem;text-align:center;padding:6px 12px;border-bottom:1px solid var(--line)}
+section.view{display:none;padding:28px 0 44px}
+section.view.on{display:block}
+h1{font-size:clamp(1.7rem,6vw,2.7rem);line-height:1.3;margin:0 0 12px;max-width:18ch}
+h2{margin:0 0 14px;font-size:1.5rem}
+.lead{color:var(--muted);max-width:50ch;font-size:1.05rem;margin:0 0 20px}
+.cta{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:28px}
+.feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:0 0 32px}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px}
+.box h3{margin:0 0 4px;font-size:1.05rem}
+.box p{margin:0;color:var(--muted);font-size:.93rem}
+.tools{display:grid;grid-template-columns:1fr;gap:10px;margin-bottom:12px}
+@media(min-width:640px){.tools{grid-template-columns:1fr 200px}}
+input,select,textarea{font:inherit;width:100%;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+label{display:block;font-weight:500;margin:12px 0 4px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:4px 0 14px}
+.chip{font:inherit;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:6px 14px;border-radius:999px;cursor:pointer;white-space:nowrap}
+.chip[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.card{display:flex;flex-direction:column;gap:10px}
+.card .cat,.stock{font-size:.85rem;color:var(--muted)}
+.card h3{margin:0;font-size:1.1rem}
+.card p{margin:0;color:var(--muted);font-size:.92rem;flex:1}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.price{background:var(--pt-bg);color:var(--pt);font-weight:700;padding:3px 10px;border-radius:6px}
+.wallet{display:flex;gap:8px;align-items:center;margin-top:8px}
+.wallet code{flex:1;direction:ltr;text-align:left;overflow-wrap:anywhere;font-size:.88rem;background:var(--bg);padding:8px 10px;border-radius:8px;border:1px solid var(--line)}
+.steps{margin:0;padding-inline-start:20px;color:var(--muted)}
+.note{background:var(--warn-bg);border-radius:8px;padding:10px 12px;font-size:.92rem;margin:12px 0}
+.two{display:grid;gap:14px;grid-template-columns:1fr}
+@media(min-width:760px){.two{grid-template-columns:1fr 1fr}}
+details{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:8px}
+summary{cursor:pointer;font-weight:500}
+details p{margin:8px 0 0;color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+th,td{text-align:start;padding:8px;border-bottom:1px solid var(--line)}
+.tw{overflow-x:auto}
+footer{border-top:1px solid var(--line);padding:22px 0 30px;color:var(--muted);font-size:.9rem}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);max-width:420px;width:calc(100% - 32px);padding:20px}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+dialog h3{margin-top:0}
+.acts{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+.acts .btn{flex:1}
+pre{direction:ltr;text-align:left;background:var(--bg);padding:10px;border-radius:8px;overflow-x:auto;margin:8px 0}
+#toast{position:fixed;inset-inline:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));max-width:420px;margin:0 auto;background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:10px;transform:translateY(30px);opacity:0;pointer-events:none;transition:.2s;z-index:20}
+#toast.on{transform:none;opacity:1}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="#home">ACCS<span>CHEEP</span></a>
+    <nav aria-label="القائمة الرئيسية">
+      <a href="#home" data-v="home">الواجهة</a>
+      <a href="#accounts" data-v="accounts">الحسابات</a>
+      <a href="#topup" data-v="topup">شحن الرصيد</a>
+      <a href="#support" data-v="support">الدعم</a>
+    </nav>
+    <div class="user" id="userbox"></div>
+  </div>
+</header>
+<div class="demo">وضع تجريبي: تسجيل الدخول والرصيد محفوظان في متصفحك فقط، والتسليم يعرض بيانات وهمية.</div>
+
+<main class="wrap">
+
+<section class="view" id="v-home">
+  <h1>حسابات رخيصة وتسليم فوري</h1>
+  <p class="lead">تصفّح الحسابات والأسعار دون تسجيل. عند الشراء تدخل عبر Google، تشحن رصيدك بنقاط، ويصلك حسابك مباشرة في صفحة طلباتك.</p>
+  <div class="cta">
+    <a class="btn primary" href="#accounts">تصفّح الحسابات</a>
+    <a class="btn" href="#topup">شحن الرصيد</a>
+  </div>
+  <div class="feat">
+    <div class="box"><h3>تسليم فوري</h3><p>يظهر الحساب في طلباتك بعد الشراء مباشرة.</p></div>
+    <div class="box"><h3>دخول عبر Google فقط</h3><p>لا كلمات مرور تحفظها ولا بريد تؤكده.</p></div>
+    <div class="box"><h3>شحن بالعملات الرقمية</h3><p>حوّل إلى محفظتنا وتُضاف النقاط بعد التأكد من العملية.</p></div>
+    <div class="box"><h3>ضمان واستبدال</h3><p>إذا لم يعمل الحساب نستبدله خلال مدة الضمان.</p></div>
+  </div>
+  <h2>الأكثر طلباً</h2>
+  <div class="grid" id="hot"></div>
+</section>
+
+<section class="view" id="v-accounts">
+  <h2>الحسابات</h2>
+  <div class="tools">
+    <input id="q" type="search" placeholder="ابحث عن حساب" aria-label="بحث">
+    <select id="sort" aria-label="الترتيب">
+      <option value="def">الترتيب الافتراضي</option>
+      <option value="asc">الأرخص أولاً</option>
+      <option value="desc">الأغلى أولاً</option>
+    </select>
+  </div>
+  <div class="chips" id="chips" role="group" aria-label="الأقسام"></div>
+  <div class="grid" id="grid" aria-live="polite"></div>
+  <div id="orders" style="margin-top:36px"></div>
+</section>
+
+<section class="view" id="v-topup">
+  <h2>شحن الرصيد</h2>
+  <div class="two">
+    <div class="box">
+      <h3>1. حوّل إلى إحدى المحافظ</h3>
+      <p id="rate"></p>
+      <div id="wallets"></div>
+      <div class="note">تأكد من اختيار الشبكة الصحيحة. التحويل على شبكة خاطئة قد يضيع المبلغ ولا يمكن استرداده.</div>
+    </div>
+    <div class="box">
+      <h3>2. أرسل رقم العملية</h3>
+      <ol class="steps"><li>انسخ رقم العملية (TXID) من محفظتك.</li><li>الصقه هنا مع المبلغ.</li><li>نؤكد التحويل ثم تُضاف النقاط لرصيدك.</li></ol>
+      <label for="amt">المبلغ المحوَّل (USDT)</label>
+      <input id="amt" type="number" min="1" step="any" inputmode="decimal">
+      <p id="calc" class="stock"></p>
+      <label for="txid">رقم العملية TXID</label>
+      <input id="txid" dir="ltr" autocomplete="off">
+      <div class="acts"><button class="btn primary" id="sendtx" type="button">إرسال طلب الشحن</button></div>
+    </div>
+  </div>
+  <h2 style="margin-top:32px">طلبات الشحن</h2>
+  <div id="topups" class="tw"></div>
+</section>
+
+<section class="view" id="v-support">
+  <h2>الدعم</h2>
+  <div class="two">
+    <div class="box">
+      <h3>تواصل معنا</h3>
+      <p>نرد عادة خلال ساعات. أرسل رقم طلبك مع وصف المشكلة.</p>
+      <div class="acts"><a class="btn primary" id="tg" href="#support" target="_blank" rel="noopener">تيليجرام</a></div>
+    </div>
+    <div class="box">
+      <h3>سياسة الاستبدال</h3>
+      <p>إذا توقف الحساب خلال مدة الضمان بسبب خلل منّا، نستبدله بحساب مماثل. لا نغطي سوء الاستخدام أو تغيير بيانات الحساب.</p>
+    </div>
+  </div>
+  <h2 style="margin-top:28px">أسئلة شائعة</h2>
+  <details><summary>كيف أشتري حساباً؟</summary><p>اختر الحساب من صفحة الحسابات، سجّل الدخول عبر Google، ثم اضغط اشتري. يُخصم السعر من رصيدك ويظهر الحساب في طلباتك.</p></details>
+  <details><summary>كيف أشحن رصيدي؟</summary><p>من صفحة شحن الرصيد حوّل بالعملات الرقمية إلى المحفظة المعروضة، ثم أرسل رقم العملية لنؤكدها.</p></details>
+  <details><summary>كم يستغرق تأكيد الشحن؟</summary><p>بعد وصول التحويل إلى الشبكة نؤكده يدوياً ثم تُضاف النقاط.</p></details>
+  <details><summary>هل يمكنني استرجاع النقاط؟</summary><p>النقاط المشحونة تُستخدم للشراء داخل المتجر فقط، ولا تُسترد نقداً.</p></details>
+  <details><summary>لم يعمل الحساب، ماذا أفعل؟</summary><p>تواصل مع الدعم خلال مدة الضمان وأرسل رقم الطلب.</p></details>
+</section>
+
+</main>
+
+<footer><div class="wrap">© <span id="yr"></span> ACCSCHEEP. جميع الحقوق محفوظة. باستخدامك المتجر فأنت توافق على سياسة الاستبدال وعدم استرداد النقاط.</div></footer>
+
+<dialog id="dlg"></dialog>
+<div id="toast" role="status"></div>
+
+<script>
+/* ===== إعدادات المتجر: عدّل هنا فقط ===== */
+var CONFIG={
+  support:"https://t.me/YOUR_USERNAME",
+  pointsPerUSDT:100,
+  warranty:"7 أيام",
+  wallets:[
+    {name:"USDT",net:"TRC20 (شبكة ترون)",addr:"ضع_عنوان_المحفظة_هنا"},
+    {name:"USDT",net:"BEP20 (شبكة بينانس)",addr:"ضع_عنوان_المحفظة_هنا"},
+    {name:"BTC",net:"Bitcoin",addr:"ضع_عنوان_المحفظة_هنا"}
+  ],
+  products:[
+    {id:1,n:"حساب بث شهري",c:"اشتراكات",d:"اشتراك لشهر كامل بجودة عالية.",p:120,s:14,hot:1},
+    {id:2,n:"حساب بث سنوي",c:"اشتراكات",d:"اشتراك لسنة كاملة بسعر أوفر.",p:1100,s:6},
+    {id:3,n:"حساب موسيقى",c:"اشتراكات",d:"استماع بلا إعلانات لمدة شهر.",p:80,s:22,hot:1},
+    {id:4,n:"حساب لعبة بمستوى متقدم",c:"ألعاب",d:"حساب جاهز مع تقدّم كبير في اللعبة.",p:350,s:3},
+    {id:5,n:"حساب لعبة جديد",c:"ألعاب",d:"حساب نظيف للبدء من الصفر.",p:60,s:30,hot:1},
+    {id:6,n:"حساب أدوات تصميم",c:"أدوات",d:"اشتراك أدوات التصميم لمدة شهر.",p:200,s:9},
+    {id:7,n:"حساب ذكاء اصطناعي",c:"أدوات",d:"وصول لأدوات الذكاء الاصطناعي لمدة شهر.",p:180,s:0}
+  ]
+};
+/* ======================================= */
+var P=CONFIG.products, cur="الكل", S={user:null,bal:0,orders:[],topups:[],stock:{}};
+var $=function(i){return document.getElementById(i)};
+function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+function load(){try{var r=localStorage.getItem("accscheep");if(r){var o=JSON.parse(r);if(o&&typeof o==="object")S=Object.assign(S,o)}}catch(e){}}
+function save(){try{localStorage.setItem("accscheep",JSON.stringify(S))}catch(e){}}
+var tm;function toast(m){var t=$("toast");t.textContent=m;t.classList.add("on");clearTimeout(tm);tm=setTimeout(function(){t.classList.remove("on")},3000)}
+function stockOf(x){return S.stock[x.id]!=null?S.stock[x.id]:x.s}
+function fmt(d){try{return new Date(d).toLocaleString("ar")}catch(e){return ""}}
+
+/* التنقل */
+function route(){
+  var h=(location.hash||"#home").slice(1);if(["home","accounts","topup","support"].indexOf(h)<0)h="home";
+  ["home","accounts","topup","support"].forEach(function(v){$("v-"+v).classList.toggle("on",v===h)});
+  document.querySelectorAll("nav a").forEach(function(a){if(a.dataset.v===h)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
+  window.scrollTo(0,0);
+}
+window.addEventListener("hashchange",route);
+
+/* الدخول */
+var gsvg='<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23 12.3c0-.8-.1-1.5-.2-2.2H12v4.2h6.2a5.3 5.3 0 0 1-2.3 3.5v2.9h3.700c2.200-2 3.400-5 3.400-8.400z"/><path fill="#34A853" d="M12 24c3.100 0 5.700-1 7.600-2.800l-3.700-2.900c-1 .7-2.300 1.100-3.900 1.100-3 0-5.500-2-6.400-4.800H1.800v3A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.600 14.600a7.200 7.200 0 0 1 0-4.600v-3H1.800a12 12 0 0 0 0 10.700l3.800-3.100z"/><path fill="#EA4335" d="M12 4.800c1.700 0 3.200.6 4.400 1.700l3.300-3.300A12 12 0 0 0 1.800 7l3.800 3c.9-2.800 3.400-5.200 6.400-5.200z"/></svg>';
+function renderUser(){
+  var b=$("userbox");b.textContent="";
+  if(S.user){
+    b.appendChild(el("span","bal",S.bal+" نقطة"));
+    var o=el("button","btn","خروج");o.type="button";o.onclick=function(){S.user=null;save();renderUser();renderAll();toast("تم تسجيل الخروج")};b.appendChild(o);
+  }else{
+    var l=el("button","btn");l.type="button";l.insertAdjacentHTML("beforeend",gsvg);l.appendChild(document.createTextNode("دخول عبر Google"));l.onclick=function(){login()};b.appendChild(l);
+  }
+}
+function login(after){
+  var d=$("dlg");d.textContent="";
+  d.appendChild(el("h3","","تسجيل الدخول"));
+  d.appendChild(el("p","stock","الدخول عبر Google هو الطريقة الوحيدة. هذا الزر تجريبي الآن، وسيُربط بحساب Google الحقيقي في المرحلة القادمة."));
+  var a=el("div","acts"),g=el("button","btn primary");g.type="button";g.insertAdjacentHTML("beforeend",gsvg);g.appendChild(document.createTextNode("المتابعة عبر Google (تجريبي)"));
+  g.onclick=function(){if(!S.user){S.user={name:"مستخدم تجريبي",email:"demo@example.com"};if(!S.bal)S.bal=500}save();d.close();renderUser();renderAll();toast("تم الدخول. أُضيف رصيد تجريبي 500 نقطة.");if(after)after()};
+  var c=el("button","btn","إلغاء");c.type="button";c.onclick=function(){d.close()};
+  a.appendChild(g);a.appendChild(c);d.appendChild(a);d.showModal();
+}
+
+/* المنتجات */
+function card(x){
+  var c=el("article","box card");c.appendChild(el("span","cat",x.c));c.appendChild(el("h3","",x.n));c.appendChild(el("p","",x.d));
+  var r=el("div","row");r.appendChild(el("span","price",x.p+" نقطة"));var s=stockOf(x);r.appendChild(el("span","stock",s>0?"متوفر: "+s:"نفد المخزون"));c.appendChild(r);
+  var b=el("button","btn primary",s>0?"اشتري":"غير متوفر");b.type="button";b.disabled=s<=0;b.onclick=function(){buy(x)};c.appendChild(b);return c;
+}
+function renderChips(){
+  var ch=$("chips");ch.textContent="";
+  ["الكل"].concat(P.map(function(x){return x.c}).filter(function(v,i,a){return a.indexOf(v)===i})).forEach(function(c){
+    var b=el("button","chip",c);b.type="button";b.setAttribute("aria-pressed",String(c===cur));b.onclick=function(){cur=c;renderChips();renderGrid()};ch.appendChild(b)})
+}
+function renderGrid(){
+  var g=$("grid");g.textContent="";var q=$("q").value.trim().toLowerCase(),so=$("sort").value;
+  var l=P.filter(function(x){return(cur==="الكل"||x.c===cur)&&(!q||(x.n+" "+x.d).toLowerCase().indexOf(q)>=0)});
+  if(so==="asc")l.sort(function(a,b){return a.p-b.p});if(so==="desc")l.sort(function(a,b){return b.p-a.p});
+  if(!l.length)g.appendChild(el("p","stock","لا توجد حسابات مطابقة. جرّب كلمة أخرى أو قسماً آخر."));
+  l.forEach(function(x){g.appendChild(card(x))});
+  var h=$("hot");h.textContent="";P.filter(function(x){return x.hot}).forEach(function(x){h.appendChild(card(x))});
+}
+function buy(x){
+  if(!S.user){login(function(){buy(x)});return}
+  var d=$("dlg");d.textContent="";d.appendChild(el("h3","","تأكيد الشراء"));
+  d.appendChild(el("p","","الحساب: "+x.n));d.appendChild(el("p","","السعر: "+x.p+" نقطة"));d.appendChild(el("p","stock","رصيدك الحالي: "+S.bal+" نقطة. الضمان: "+CONFIG.warranty+"."));
+  var a=el("div","acts");
+  if(S.bal<x.p){
+    d.appendChild(el("div","note","رصيدك لا يكفي. تحتاج "+(x.p-S.bal)+" نقطة إضافية."));
+    var t=el("a","btn primary","شحن الرصيد");t.href="#topup";t.onclick=function(){d.close()};a.appendChild(t);
+  }else{
+    var ok=el("button","btn primary","تأكيد الشراء");ok.type="button";
+    ok.onclick=function(){
+      if(S.bal<x.p||stockOf(x)<=0){d.close();return}
+      S.bal-=x.p;S.stock[x.id]=stockOf(x)-1;
+      var o={id:"A"+Date.now().toString(36).toUpperCase(),n:x.n,p:x.p,t:Date.now(),cred:"user_"+Math.random().toString(36).slice(2,8)+"@example.com | كلمة المرور: "+Math.random().toString(36).slice(2,10)};
+      S.orders.unshift(o);save();renderUser();renderGrid();renderOrders();d.close();location.hash="#accounts";toast("تم الشراء. بيانات الحساب في طلباتك أسفل الصفحة.")};
+    a.appendChild(ok);
+  }
+  var c=el("button","btn","إلغاء");c.type="button";c.onclick=function(){d.close()};a.appendChild(c);d.appendChild(a);d.showModal();
+}
+function renderOrders(){
+  var o=$("orders");o.textContent="";o.appendChild(el("h2","","طلباتي"));
+  if(!S.user){o.appendChild(el("p","stock","سجّل الدخول لعرض طلباتك."));return}
+  if(!S.orders.length){o.appendChild(el("p","stock","لا توجد طلبات بعد. اختر حساباً من القائمة أعلاه."));return}
+  S.orders.forEach(function(x){var b=el("div","box");b.style.marginBottom="10px";b.appendChild(el("h3","",x.n+" - "+x.id));b.appendChild(el("p","stock",fmt(x.t)+" | "+x.p+" نقطة"));var p=el("pre","",x.cred);b.appendChild(p);
+    var cp=el("button","btn","نسخ البيانات");cp.type="button";cp.onclick=function(){copy(x.cred)};b.appendChild(cp);o.appendChild(b)})
+}
+
+/* الشحن */
+function copy(t){(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast("تم النسخ")},function(){toast("تعذّر النسخ، انسخ يدوياً")})}
+function renderTopup(){
+  $("rate").textContent="السعر: "+CONFIG.pointsPerUSDT+" نقطة لكل 1 USDT.";
+  var w=$("wallets");w.textContent="";
+  CONFIG.wallets.forEach(function(x){var b=el("div");b.style.marginTop="12px";b.appendChild(el("strong","",x.name+" - "+x.net));
+    var r=el("div","wallet");r.appendChild(el("code","",x.addr));var c=el("button","btn","نسخ");c.type="button";c.onclick=function(){copy(x.addr)};r.appendChild(c);b.appendChild(r);w.appendChild(b)});
+  var t=$("topups");t.textContent="";
+  if(!S.user){t.appendChild(el("p","stock","سجّل الدخول لإرسال طلب شحن وعرض طلباتك."));return}
+  if(!S.topups.length){t.appendChild(el("p","stock","لا توجد طلبات شحن بعد."));return}
+  var tb=el("table"),h=el("tr");["التاريخ","المبلغ","النقاط","الحالة"].forEach(function(x){h.appendChild(el("th","",x))});tb.appendChild(h);
+  S.topups.forEach(function(x){var r=el("tr");[fmt(x.t),x.a+" USDT",String(Math.round(x.a*CONFIG.pointsPerUSDT)),"قيد المراجعة"].forEach(function(v){r.appendChild(el("td","",v))});tb.appendChild(r)});
+  t.appendChild(tb);
+}
+$("amt").addEventListener("input",function(){var a=parseFloat(this.value);$("calc").textContent=a>0?"ستحصل على "+Math.round(a*CONFIG.pointsPerUSDT)+" نقطة بعد التأكيد.":""});
+$("sendtx").onclick=function(){
+  if(!S.user){login(function(){});return}
+  var a=parseFloat($("amt").value),tx=$("txid").value.trim();
+  if(!(a>0)){toast("أدخل المبلغ المحوَّل");return}
+  if(tx.length<10){toast("رقم العملية قصير. تأكد من نسخه كاملاً");return}
+  S.topups.unshift({a:a,tx:tx,t:Date.now()});save();$("amt").value="";$("txid").value="";$("calc").textContent="";renderTopup();
+  toast("أُرسل طلب الشحن وهو قيد المراجعة. في الوضع التجريبي لا تُضاف النقاط تلقائياً.");
+};
+
+function renderAll(){renderChips();renderGrid();renderOrders();renderTopup()}
+$("q").addEventListener("input",renderGrid);$("sort").addEventListener("change",renderGrid);
+$("tg").href=CONFIG.support;$("yr").textContent=new Date().getFullYear();
+load();renderUser();renderAll();route();
+</script>
+</body>
+</html>
