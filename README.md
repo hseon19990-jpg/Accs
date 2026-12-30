@@ -1,37 +1,20 @@
-# YouTube Auto Subscribe Bot
+# YouTube InnerTube Bot - Button Control Edition
 
-بوت تيليجرام يشترك بحسابك على يوتيوب في قناة معيّنة عبر أمر واحد.
+بوت تيليجرام يدير حسابات يوتيوب والبروكسي السكني بالكامل عبر أزرار داخل البوت.
 
-## الإعداد المحلي (مرة واحدة)
+## المميزات
+- إدارة البروكسي السكني من داخل البوت (إضافة / تغيير / مسح).
+- إضافة حساب أو أكثر عبر الكوكيز مباشرة من تيليجرام.
+- يقبل الكوكيز بصيغة: نص عادي (`SID=...; SAPISID=...`)، JSON، أو ملف `cookies.txt` (Netscape).
+- يمنع تكرار نفس الحساب عبر بصمة SAPISID.
+- اشتراك متوازي عبر InnerTube + توقيع SAPISIDHASH + بروكسي.
+- تصدير الإعدادات Base64 كنسخة احتياطية.
 
-1. Google Cloud Console:
-   - أنشئ مشروع
-   - فعّل YouTube Data API v3
-   - OAuth consent screen (أو Google Auth Platform → Audience): اضغط Publish app حتى تصير الحالة In production (بوضع Testing التوكن ينتهي بعد 7 أيام)
-   - Credentials → OAuth 2.0 Client ID → Desktop app
-   - حمّل `client_secret.json` وحطه جنب `auth.py`
+## متغيرات Railway (اختيارية للبداية)
+- `TELEGRAM_BOT_TOKEN` (إجباري)
+- `OWNER_CHAT_ID` (إجباري)
+- `ACCOUNTS_COOKIES_B64` (اختياري)
+- `PROXY_URL` (اختياري)
 
-2. Telegram:
-   - من @BotFather: /newbot → خذ التوكن
-   - من @userinfobot: خذ آيديك
-
-3. تثبيت:
-   pip install -r requirements.txt
-
-4. توليد التوكن:
-   python auth.py
-   يفتح المتصفح، وافق بحسابك، ويطبع لك GOOGLE_TOKEN_B64 (هذا سر، لا تشاركه).
-
-## النشر على Railway
-
-1. ارفع الملفات على GitHub
-2. Railway → New Project → Deploy from GitHub
-3. Variables:
-   - TELEGRAM_BOT_TOKEN
-   - OWNER_CHAT_ID
-   - GOOGLE_TOKEN_B64
-4. أمر التشغيل محدد في railway.json
-
-## الاستخدام
-
-/subscribe UCxxxxxxxxxxxxxxxxxxxxxx
+## ملاحظة التخزين على Railway
+الملفات (`accounts.json`, `config.json`) تنحفظ داخل الحاوية. إذا تريد ما تضيع عند إعادة النشر (Redeploy)، أضف **Railway Volume** واربطه بمسار `/data` ثم ضع متغير `DATA_DIR=/data`، أو استخدم زر "تصدير Base64" واحتفظ بالنسخة.
