@@ -1,6 +1,8 @@
 .env
-client_secret.json
-token.json
+accounts.json
+config.json
+cookies.txt
+data/
 __pycache__/
 *.pyc
 venv/
