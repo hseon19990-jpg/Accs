@@ -9,6 +9,7 @@ DEFAULT_UA = (
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/124.0.0.0 Safari/537.36"
 )
+CONSENT_COOKIE = "CONSENT=YES+cb.20210328-17-p0.en+FX+123"
 
 
 def extract_sapisid(cookie_str: str) -> str:
@@ -27,7 +28,47 @@ def sapisidhash(sapisid: str) -> str:
     return f"SAPISIDHASH {ts}_{digest}"
 
 
-def resolve_channel_id(target: str, proxy_url: str = None) -> str:
+def _proxies(proxy_url):
+    if not proxy_url:
+        return None
+    return {"http": proxy_url, "https": proxy_url}
+
+
+def _context():
+    return {
+        "client": {
+            "clientName": "WEB",
+            "clientVersion": CLIENT_VERSION,
+            "hl": "en",
+            "gl": "US",
+        }
+    }
+
+
+def _headers(account, origin, referer, extra=None):
+    cookie = account["cookie"]
+    ua = account.get("user_agent") or DEFAULT_UA
+    authuser = str(account.get("authuser", "0"))
+    sapisid = extract_sapisid(cookie)
+
+    headers = {
+        "Cookie": cookie,
+        "Authorization": sapisidhash(sapisid),
+        "X-Goog-AuthUser": authuser,
+        "X-Origin": origin,
+        "Origin": origin,
+        "Referer": referer,
+        "User-Agent": ua,
+        "Accept-Encoding": "gzip, deflate",
+        "X-YouTube-Client-Name": "1",
+        "X-YouTube-Client-Version": CLIENT_VERSION,
+    }
+    if extra:
+        headers.update(extra)
+    return headers
+
+
+def resolve_channel_id(target: str) -> str:
     target = target.strip()
 
     if re.fullmatch(r"UC[a-zA-Z0-9_-]{22}", target):
@@ -40,12 +81,14 @@ def resolve_channel_id(target: str, proxy_url: str = None) -> str:
     else:
         url = f"https://www.youtube.com/@{target}"
 
-    proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
-
     r = requests.get(
         url,
-        headers={"User-Agent": DEFAULT_UA, "Accept-Language": "en-US,en;q=0.9"},
-        proxies=proxies,
+        headers={
+            "User-Agent": DEFAULT_UA,
+            "Accept-Language": "en-US,en;q=0.9",
+            "Accept-Encoding": "gzip, deflate",
+            "Cookie": CONSENT_COOKIE,
+        },
         timeout=20,
     )
     r.raise_for_status()
@@ -56,48 +99,135 @@ def resolve_channel_id(target: str, proxy_url: str = None) -> str:
     return m.group(1)
 
 
+def extract_video_id(target: str) -> str:
+    target = target.strip()
+
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", target):
+        return target
+
+    patterns = [
+        r"(?:v=|/shorts/|youtu\.be/|/embed/)([A-Za-z0-9_-]{11})",
+    ]
+    for p in patterns:
+        m = re.search(p, target)
+        if m:
+            return m.group(1)
+
+    raise ValueError("لم أتعرف على Video ID من الرابط")
+
+
 def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
-    cookie = account["cookie"]
-    ua = account.get("user_agent") or DEFAULT_UA
-    authuser = str(account.get("authuser", "0"))
-
-    sapisid = extract_sapisid(cookie)
-    auth = sapisidhash(sapisid)
-
-    headers = {
-        "Cookie": cookie,
-        "Authorization": auth,
-        "X-Goog-AuthUser": authuser,
-        "X-Origin": "https://www.youtube.com",
-        "Origin": "https://www.youtube.com",
-        "Referer": f"https://www.youtube.com/channel/{channel_id}",
-        "User-Agent": ua,
-        "Content-Type": "application/json",
-        "X-YouTube-Client-Name": "1",
-        "X-YouTube-Client-Version": CLIENT_VERSION,
-    }
-
+    headers = _headers(
+        account,
+        "https://www.youtube.com",
+        f"https://www.youtube.com/channel/{channel_id}",
+        {"Content-Type": "application/json"},
+    )
     body = {
-        "context": {
-            "client": {
-                "clientName": "WEB",
-                "clientVersion": CLIENT_VERSION,
-                "hl": "en",
-                "gl": "US",
-            }
-        },
+        "context": _context(),
         "channelIds": [channel_id],
     }
-
-    proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
-
     r = requests.post(
         "https://www.youtube.com/youtubei/v1/subscription/subscribe?prettyPrint=false",
         headers=headers,
         json=body,
-        proxies=proxies,
+        proxies=_proxies(proxy_url),
+        timeout=20,
+    )
+    return r.status_code == 200, r.status_code, r.text[:250]
+
+
+def like_video(account: dict, video_id: str, proxy_url: str = None):
+    headers = _headers(
+        account,
+        "https://www.youtube.com",
+        f"https://www.youtube.com/watch?v={video_id}",
+        {"Content-Type": "application/json"},
+    )
+    body = {
+        "context": _context(),
+        "target": {"videoId": video_id},
+    }
+    r = requests.post(
+        "https://www.youtube.com/youtubei/v1/like/like?prettyPrint=false",
+        headers=headers,
+        json=body,
+        proxies=_proxies(proxy_url),
+        timeout=20,
+    )
+    return r.status_code == 200, r.status_code, r.text[:250]
+
+
+def _tracking_url(pt: dict, key: str):
+    v = pt.get(key)
+    if isinstance(v, dict):
+        return v.get("baseUrl")
+    if isinstance(v, str):
+        return v
+    return None
+
+
+def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 10):
+    headers = _headers(
+        account,
+        "https://www.youtube.com",
+        f"https://www.youtube.com/watch?v={video_id}",
+        {"Content-Type": "application/json"},
+    )
+    body = {
+        "context": _context(),
+        "videoId": video_id,
+        "playbackContext": {
+            "contentPlaybackContext": {
+                "html5Preference": "HTML5_PREF_WANTS"
+            }
+        },
+    }
+    r = requests.post(
+        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+        headers=headers,
+        json=body,
+        proxies=_proxies(proxy_url),
         timeout=20,
     )
 
-    ok = r.status_code == 200
-    return ok, r.status_code, r.text[:250]
+    if r.status_code != 200:
+        return False, r.status_code, r.text[:250]
+
+    try:
+        data = r.json()
+    except Exception:
+        return True, 200, "player OK (no json)"
+
+    pt = data.get("playbackTracking", {}) or {}
+    playback_url = _tracking_url(pt, "videostatsPlaybackUrl")
+    watchtime_url = _tracking_url(pt, "videostatsWatchtimeUrl")
+
+    if not playback_url:
+        return True, 200, "player OK but no playbackTracking"
+
+    get_headers = _headers(
+        account,
+        "https://www.youtube.com",
+        f"https://www.youtube.com/watch?v={video_id}",
+    )
+
+    try:
+        requests.get(
+            playback_url,
+            headers=get_headers,
+            proxies=_proxies(proxy_url),
+            timeout=20,
+        )
+        time.sleep(max(1, int(watch_seconds)))
+        if watchtime_url:
+            requests.get(
+                watchtime_url,
+                headers=get_headers,
+                proxies=_proxies(proxy_url),
+                timeout=20,
+            )
+    except Exception as e:
+        return False, 500, str(e)
+
+    return True, 200, "watch ping sent"
