@@ -27,9 +27,15 @@ def _save_json(path, data):
 
 def load_config():
     cfg = _load_json(CONFIG_FILE, {})
+
     if not cfg.get("proxy_url") and os.environ.get("PROXY_URL"):
         cfg["proxy_url"] = os.environ["PROXY_URL"].strip()
-    return {"proxy_url": cfg.get("proxy_url", "").strip()}
+
+    if "timers" not in cfg or not isinstance(cfg["timers"], dict):
+        cfg["timers"] = {}
+
+    cfg.setdefault("proxy_url", "")
+    return cfg
 
 
 def save_config(cfg):
@@ -38,13 +44,14 @@ def save_config(cfg):
 
 def load_accounts():
     accs = _load_json(ACCOUNTS_FILE, [])
+
     if not accs and os.environ.get("ACCOUNTS_COOKIES_B64"):
         try:
             raw = base64.b64decode(os.environ["ACCOUNTS_COOKIES_B64"]).decode("utf-8")
             accs = json.loads(raw)
         except Exception:
             accs = []
-    # تنظيف/تحقق
+
     valid = []
     for a in accs:
         try:
@@ -72,14 +79,16 @@ def add_accounts(new_accounts):
 
     added = 0
     skipped = 0
+
     for acc in new_accounts:
         fp = account_fingerprint(acc)
         if not fp or fp in existing_fps:
             skipped += 1
             continue
-        # authuser تلقائي إذا مو محدد
+
         if "authuser" not in acc:
             acc["authuser"] = str(len(current))
+
         current.append(acc)
         existing_fps.add(fp)
         added += 1
