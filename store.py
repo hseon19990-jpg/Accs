@@ -34,12 +34,52 @@ def load_config():
     if "timers" not in cfg or not isinstance(cfg["timers"], dict):
         cfg["timers"] = {}
 
+    if "admins" not in cfg or not isinstance(cfg["admins"], list):
+        cfg["admins"] = []
+
     cfg.setdefault("proxy_url", "")
     return cfg
 
 
 def save_config(cfg):
     _save_json(CONFIG_FILE, cfg)
+
+
+def load_admins():
+    cfg = load_config()
+    out = []
+    for x in cfg.get("admins", []):
+        try:
+            out.append(int(x))
+        except Exception:
+            pass
+    return sorted(set(out))
+
+
+def save_admins(admins):
+    cfg = load_config()
+    cfg["admins"] = sorted(set(int(x) for x in admins))
+    save_config(cfg)
+
+
+def add_admin(chat_id):
+    admins = load_admins()
+    chat_id = int(chat_id)
+    if chat_id in admins:
+        return False
+    admins.append(chat_id)
+    save_admins(admins)
+    return True
+
+
+def remove_admin(chat_id):
+    admins = load_admins()
+    chat_id = int(chat_id)
+    if chat_id not in admins:
+        return False
+    admins.remove(chat_id)
+    save_admins(admins)
+    return True
 
 
 def load_accounts():
