@@ -4,6 +4,7 @@ import re
 import requests
 
 CLIENT_VERSION = "2.20240726.00.00"
+TV_CLIENT_VERSION = "7.20240724.10.00"
 DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -15,9 +16,17 @@ CONSENT_COOKIE = "CONSENT=YES+cb.20210328-17-p0.en+FX+123"
 def extract_sapisid(cookie_str: str) -> str:
     for part in cookie_str.split(";"):
         k, _, v = part.strip().partition("=")
-        if k.strip() in ("SAPISID", "__Secure-3PAPISID"):
+        if k.strip() in ("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID"):
             return v.strip()
-    raise ValueError("SAPISID or __Secure-3PAPISID not found in cookies")
+    raise ValueError("SAPISID / __Secure-3PAPISID / __Secure-1PAPISID not found")
+
+
+def extract_visitor_data(cookie_str: str) -> str:
+    for part in cookie_str.split(";"):
+        k, _, v = part.strip().partition("=")
+        if k.strip() == "VISITOR_INFO1_LIVE":
+            return v.strip()
+    return ""
 
 
 def sapisidhash(sapisid: str) -> str:
@@ -34,9 +43,18 @@ def _proxies(proxy_url):
     return {"http": proxy_url, "https": proxy_url}
 
 
-def _context(client_name="WEB"):
-    if client_name == "ANDROID":
-        return {
+def _context(client_name="WEB", visitor_data=""):
+    if client_name == "TVHTML5":
+        ctx = {
+            "client": {
+                "clientName": "TVHTML5",
+                "clientVersion": TV_CLIENT_VERSION,
+                "hl": "en",
+                "gl": "US",
+            }
+        }
+    elif client_name == "ANDROID":
+        ctx = {
             "client": {
                 "clientName": "ANDROID",
                 "clientVersion": "19.09.37",
@@ -45,14 +63,19 @@ def _context(client_name="WEB"):
                 "gl": "US",
             }
         }
-    return {
-        "client": {
-            "clientName": "WEB",
-            "clientVersion": CLIENT_VERSION,
-            "hl": "en",
-            "gl": "US",
+    else:
+        ctx = {
+            "client": {
+                "clientName": "WEB",
+                "clientVersion": CLIENT_VERSION,
+                "hl": "en",
+                "gl": "US",
+            }
         }
-    }
+
+    if visitor_data:
+        ctx["client"]["visitorData"] = visitor_data
+    return ctx
 
 
 def _headers(account, origin, referer, extra=None):
@@ -60,6 +83,7 @@ def _headers(account, origin, referer, extra=None):
     ua = account.get("user_agent") or DEFAULT_UA
     authuser = str(account.get("authuser", "0"))
     sapisid = extract_sapisid(cookie)
+    visitor = extract_visitor_data(cookie)
 
     headers = {
         "Cookie": cookie,
@@ -73,6 +97,10 @@ def _headers(account, origin, referer, extra=None):
         "X-YouTube-Client-Name": "1",
         "X-YouTube-Client-Version": CLIENT_VERSION,
     }
+
+    if visitor:
+        headers["X-Goog-Visitor-Id"] = visitor
+
     if extra:
         headers.update(extra)
     return headers
@@ -81,7 +109,12 @@ def _headers(account, origin, referer, extra=None):
 def _resolve_once(url: str, query: str, proxy_url: str = None):
     proxies = _proxies(proxy_url)
 
-    # 1) InnerTube navigation/resolve_url
+    # 0) إذا الرابط نفسه يحتوي على /channel/UC...
+    m_direct = re.search(r"/channel/(UC[a-zA-Z0-9_-]{22})", url)
+    if m_direct:
+        return m_direct.group(1)
+
+    # 1) InnerTube navigation/resolve_url (WEB)
     try:
         r = requests.post(
             "https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false",
@@ -115,7 +148,7 @@ def _resolve_once(url: str, query: str, proxy_url: str = None):
     except Exception:
         pass
 
-    # 2) InnerTube Search (يبحث بالمعرف أو الاسم ويرجع channelId)
+    # 2) InnerTube search (يرجع channelId من البحث)
     try:
         q = query.lstrip("@") if query.startswith("@") else query
         r = requests.post(
@@ -134,18 +167,19 @@ def _resolve_once(url: str, query: str, proxy_url: str = None):
             timeout=20,
         )
         if r.status_code == 200:
-            # نبحث عن channelRenderer أولاً
-            m = re.search(r'"channelRenderer".*?"channelId":"(UC[a-zA-Z0-9_-]{22})"', r.text)
+            m = re.search(
+                r'"channelRenderer".*?"channelId":"(UC[a-zA-Z0-9_-]{22})"',
+                r.text,
+            )
             if m:
                 return m.group(1)
-            # احتياط: أي channelId
             m = re.search(r'"channelId":"(UC[a-zA-Z0-9_-]{22})"', r.text)
             if m:
                 return m.group(1)
     except Exception:
         pass
 
-    # 3) صفحة HTML (احتياط أخير)
+    # 3) HTML fallback
     try:
         r = requests.get(
             url,
@@ -174,36 +208,36 @@ def _resolve_once(url: str, query: str, proxy_url: str = None):
 def resolve_channel_id(target: str, proxy_url: str = None) -> str:
     target = target.strip()
 
-    # إذا كان Channel ID جاهز
     if re.fullmatch(r"UC[a-zA-Z0-9_-]{22}", target):
         return target
 
-    # تحويل المدخل إلى URL وإلى query للبحث
     if target.startswith("@"):
         url = f"https://www.youtube.com/{target}"
         query = target
     elif target.startswith("http"):
         url = target
-        # استخراج @handle أو آخر جزء من الرابط كبحث
         m = re.search(r"@([A-Za-z0-9_.-]+)", target)
-        query = f"@{m.group(1)}" if m else target
+        if m:
+            query = f"@{m.group(1)}"
+        else:
+            query = target
     else:
         url = f"https://www.youtube.com/@{target}"
         query = target
 
-    # أولاً: بدون بروكسي (توفير رصيد)
+    # بدون بروكسي أولاً
     res = _resolve_once(url, query, None)
     if res:
         return res
 
-    # ثانياً: إذا فشل، جرب عبر البروكسي السكني
+    # عبر البروكسي إذا متوفر
     if proxy_url:
         res = _resolve_once(url, query, proxy_url)
         if res:
             return res
 
     raise ValueError(
-        "تعذر استخراج Channel ID من الرابط. جرب ترسل رابط مباشر للقناة أو @handle أو UC..."
+        "تعذر استخراج Channel ID من الرابط. جرب ترسل @handle أو UC... مباشرة"
     )
 
 
@@ -225,6 +259,7 @@ def extract_video_id(target: str) -> str:
 
 
 def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
+    visitor = extract_visitor_data(account["cookie"])
     headers = _headers(
         account,
         "https://www.youtube.com",
@@ -232,7 +267,7 @@ def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
         {"Content-Type": "application/json"},
     )
     body = {
-        "context": _context("WEB"),
+        "context": _context("WEB", visitor),
         "channelIds": [channel_id],
     }
     r = requests.post(
@@ -246,6 +281,7 @@ def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
 
 
 def like_video(account: dict, video_id: str, proxy_url: str = None):
+    visitor = extract_visitor_data(account["cookie"])
     headers = _headers(
         account,
         "https://www.youtube.com",
@@ -253,7 +289,7 @@ def like_video(account: dict, video_id: str, proxy_url: str = None):
         {"Content-Type": "application/json"},
     )
     body = {
-        "context": _context("WEB"),
+        "context": _context("WEB", visitor),
         "target": {"videoId": video_id},
     }
     r = requests.post(
@@ -276,6 +312,7 @@ def _tracking_url(pt: dict, key: str):
 
 
 def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 10):
+    visitor = extract_visitor_data(account["cookie"])
     headers = _headers(
         account,
         "https://www.youtube.com",
@@ -283,7 +320,7 @@ def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_secon
         {"Content-Type": "application/json"},
     )
     body = {
-        "context": _context("WEB"),
+        "context": _context("WEB", visitor),
         "videoId": video_id,
         "playbackContext": {
             "contentPlaybackContext": {
