@@ -358,7 +358,9 @@ async def run_operation(update: Update, op: str, link: str, count: int):
 
     try:
         if op == "subscribe":
-            target_id = await asyncio.to_thread(innertube.resolve_channel_id, link)
+            target_id = await asyncio.to_thread(
+                innertube.resolve_channel_id, link, proxy_url
+            )
             target_label = f"Channel ID: {target_id}"
         else:
             target_id = innertube.extract_video_id(link)
@@ -585,7 +587,7 @@ def main():
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     app.add_error_handler(on_error)
 
-    app.run_polling()
+    app.run_polling(drop_pending_updates=True)
 
 
 if __name__ == "__main__":
