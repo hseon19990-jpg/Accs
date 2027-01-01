@@ -34,7 +34,17 @@ def _proxies(proxy_url):
     return {"http": proxy_url, "https": proxy_url}
 
 
-def _context():
+def _context(client_name="WEB"):
+    if client_name == "ANDROID":
+        return {
+            "client": {
+                "clientName": "ANDROID",
+                "clientVersion": "19.09.37",
+                "androidSdkVersion": 30,
+                "hl": "en",
+                "gl": "US",
+            }
+        }
     return {
         "client": {
             "clientName": "WEB",
@@ -68,35 +78,133 @@ def _headers(account, origin, referer, extra=None):
     return headers
 
 
-def resolve_channel_id(target: str) -> str:
+def _resolve_once(url: str, query: str, proxy_url: str = None):
+    proxies = _proxies(proxy_url)
+
+    # 1) InnerTube navigation/resolve_url
+    try:
+        r = requests.post(
+            "https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false",
+            json={
+                "context": _context("WEB"),
+                "url": url,
+            },
+            headers={
+                "User-Agent": DEFAULT_UA,
+                "Content-Type": "application/json",
+                "Accept-Encoding": "gzip, deflate",
+                "Cookie": CONSENT_COOKIE,
+                "X-YouTube-Client-Name": "1",
+                "X-YouTube-Client-Version": CLIENT_VERSION,
+            },
+            proxies=proxies,
+            timeout=20,
+        )
+        if r.status_code == 200:
+            data = r.json()
+            bid = (
+                data.get("endpoint", {})
+                .get("browseEndpoint", {})
+                .get("browseId", "")
+            )
+            if bid.startswith("UC"):
+                return bid
+            m = re.search(r'(UC[a-zA-Z0-9_-]{22})', r.text)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+
+    # 2) InnerTube Search (يبحث بالمعرف أو الاسم ويرجع channelId)
+    try:
+        q = query.lstrip("@") if query.startswith("@") else query
+        r = requests.post(
+            "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+            json={
+                "context": _context("ANDROID"),
+                "query": q,
+            },
+            headers={
+                "User-Agent": DEFAULT_UA,
+                "Content-Type": "application/json",
+                "Accept-Encoding": "gzip, deflate",
+                "Cookie": CONSENT_COOKIE,
+            },
+            proxies=proxies,
+            timeout=20,
+        )
+        if r.status_code == 200:
+            # نبحث عن channelRenderer أولاً
+            m = re.search(r'"channelRenderer".*?"channelId":"(UC[a-zA-Z0-9_-]{22})"', r.text)
+            if m:
+                return m.group(1)
+            # احتياط: أي channelId
+            m = re.search(r'"channelId":"(UC[a-zA-Z0-9_-]{22})"', r.text)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+
+    # 3) صفحة HTML (احتياط أخير)
+    try:
+        r = requests.get(
+            url,
+            headers={
+                "User-Agent": DEFAULT_UA,
+                "Accept-Language": "en-US,en;q=0.9",
+                "Accept-Encoding": "gzip, deflate",
+                "Cookie": CONSENT_COOKIE,
+            },
+            proxies=proxies,
+            timeout=20,
+        )
+        if r.status_code == 200:
+            m = re.search(r'"channelId":"(UC[a-zA-Z0-9_-]{22})"', r.text)
+            if m:
+                return m.group(1)
+            m = re.search(r'"externalId":"(UC[a-zA-Z0-9_-]{22})"', r.text)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+
+    return None
+
+
+def resolve_channel_id(target: str, proxy_url: str = None) -> str:
     target = target.strip()
 
+    # إذا كان Channel ID جاهز
     if re.fullmatch(r"UC[a-zA-Z0-9_-]{22}", target):
         return target
 
+    # تحويل المدخل إلى URL وإلى query للبحث
     if target.startswith("@"):
         url = f"https://www.youtube.com/{target}"
+        query = target
     elif target.startswith("http"):
         url = target
+        # استخراج @handle أو آخر جزء من الرابط كبحث
+        m = re.search(r"@([A-Za-z0-9_.-]+)", target)
+        query = f"@{m.group(1)}" if m else target
     else:
         url = f"https://www.youtube.com/@{target}"
+        query = target
 
-    r = requests.get(
-        url,
-        headers={
-            "User-Agent": DEFAULT_UA,
-            "Accept-Language": "en-US,en;q=0.9",
-            "Accept-Encoding": "gzip, deflate",
-            "Cookie": CONSENT_COOKIE,
-        },
-        timeout=20,
+    # أولاً: بدون بروكسي (توفير رصيد)
+    res = _resolve_once(url, query, None)
+    if res:
+        return res
+
+    # ثانياً: إذا فشل، جرب عبر البروكسي السكني
+    if proxy_url:
+        res = _resolve_once(url, query, proxy_url)
+        if res:
+            return res
+
+    raise ValueError(
+        "تعذر استخراج Channel ID من الرابط. جرب ترسل رابط مباشر للقناة أو @handle أو UC..."
     )
-    r.raise_for_status()
-
-    m = re.search(r'"channelId":"(UC[a-zA-Z0-9_-]{22})"', r.text)
-    if not m:
-        raise ValueError("Could not resolve Channel ID from URL/handle")
-    return m.group(1)
 
 
 def extract_video_id(target: str) -> str:
@@ -124,7 +232,7 @@ def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
         {"Content-Type": "application/json"},
     )
     body = {
-        "context": _context(),
+        "context": _context("WEB"),
         "channelIds": [channel_id],
     }
     r = requests.post(
@@ -145,7 +253,7 @@ def like_video(account: dict, video_id: str, proxy_url: str = None):
         {"Content-Type": "application/json"},
     )
     body = {
-        "context": _context(),
+        "context": _context("WEB"),
         "target": {"videoId": video_id},
     }
     r = requests.post(
@@ -175,7 +283,7 @@ def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_secon
         {"Content-Type": "application/json"},
     )
     body = {
-        "context": _context(),
+        "context": _context("WEB"),
         "videoId": video_id,
         "playbackContext": {
             "contentPlaybackContext": {
