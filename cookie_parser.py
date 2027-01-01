@@ -1,5 +1,4 @@
 import json
-import re
 from innertube import extract_sapisid, DEFAULT_UA
 
 IMPORTANT_COOKIES = {
@@ -42,7 +41,6 @@ def _dict_to_account(pairs: dict, user_agent: str = None, authuser: str = "0"):
     if not pairs:
         raise ValueError("لا توجد كوكيز صالحة")
 
-    # نأخذ المهم أولاً ثم الباقي
     ordered = []
     for k in IMPORTANT_COOKIES:
         if k in pairs:
@@ -52,7 +50,6 @@ def _dict_to_account(pairs: dict, user_agent: str = None, authuser: str = "0"):
             ordered.append(f"{k}={v}")
 
     cookie_str = "; ".join(ordered)
-    # تحقق من وجود SAPISID
     extract_sapisid(cookie_str)
 
     return {
@@ -62,19 +59,11 @@ def _dict_to_account(pairs: dict, user_agent: str = None, authuser: str = "0"):
     }
 
 
-def parse_cookies_input(raw_text: str, is_file_hint: bool = False):
-    """
-    يرجع قائمة حسابات (list of dicts).
-    يدعم:
-    - JSON list / JSON object
-    - Netscape cookies.txt
-    - نص Cookie header عادي (SID=...; SAPISID=...)
-    """
+def parse_cookies_input(raw_text: str):
     text = (raw_text or "").strip()
     if not text:
         raise ValueError("النص فارغ")
 
-    # 1) جرّب JSON
     if text.startswith("[") or text.startswith("{"):
         try:
             data = json.loads(text)
@@ -96,7 +85,6 @@ def parse_cookies_input(raw_text: str, is_file_hint: bool = False):
         except json.JSONDecodeError:
             pass
 
-    # 2) جرّب Netscape cookies.txt
     if "# Netscape" in text or "\t" in text:
         pairs = {}
         for line in text.splitlines():
@@ -107,9 +95,8 @@ def parse_cookies_input(raw_text: str, is_file_hint: bool = False):
         if pairs:
             return [_dict_to_account(pairs)]
 
-    # 3) جرّب نص Cookie header عادي
     pairs = _parse_raw_cookie_string(text)
     if pairs:
         return [_dict_to_account(pairs)]
 
-    raise ValueError("لم أستطع التعرف على صيغة الكوكيز. أرسل نص Cookie أو ملف cookies.txt أو JSON")
+    raise ValueError("صيغة الكوكيز غير معروفة (استخدم نص عادي، JSON، أو ملف cookies.txt)")
