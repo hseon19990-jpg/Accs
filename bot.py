@@ -20,7 +20,6 @@ import store
 
 OWNER_ID = int(os.environ["OWNER_CHAT_ID"])
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-RAILWAY_PUBLIC_DOMAIN = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip()
 
 user_state = {}
 pending = {}
@@ -185,8 +184,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "admin_add":
         user_state[uid] = "wait_admin_add"
         await query.message.edit_text(
-            "أرسل آيدي المستخدم اللي تريد تضيفه أدمن:\n"
-            "(رقم فقط، مثال: 123456789)",
+            "أرسل آيدي المستخدم اللي تريد تضيفه أدمن:\n(رقم فقط، مثال: 123456789)",
             reply_markup=cancel_keyboard(),
         )
         return
@@ -201,39 +199,27 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data == "admin_list":
         admins = store.load_admins()
-        if not admins:
-            text = "لا توجد أدمنية مضافين حالياً."
-        else:
-            text = "📋 الأدمنية:\n" + "\n".join(f"- {a}" for a in admins)
+        text = "لا توجد أدمنية مضافين حالياً." if not admins else "📋 الأدمنية:\n" + "\n".join(f"- {a}" for a in admins)
         await query.message.edit_text(text, reply_markup=admin_keyboard())
         return
 
     if data == "menu_accounts":
         user_state[uid] = None
         pending.pop(uid, None)
-        await query.message.edit_text(
-            "اختر العملية اللي تريد تنفيذها:",
-            reply_markup=accounts_keyboard(),
-        )
+        await query.message.edit_text("اختر العملية:", reply_markup=accounts_keyboard())
         return
 
     if data == "menu_timer":
         user_state[uid] = None
         pending.pop(uid, None)
-        await query.message.edit_text(
-            "اختر نوع المؤقت اللي تريد ضبطه:",
-            reply_markup=timer_keyboard(),
-        )
+        await query.message.edit_text("اختر نوع المؤقت:", reply_markup=timer_keyboard())
         return
 
     if data in ("op_like", "op_subscribe", "op_watch"):
         op = data.split("_", 1)[1]
         pending[uid] = {"op": op}
         user_state[uid] = "wait_link"
-        await query.message.edit_text(
-            ask_link_text(op),
-            reply_markup=cancel_keyboard(),
-        )
+        await query.message.edit_text(ask_link_text(op), reply_markup=cancel_keyboard())
         return
 
     if data in ("timer_like", "timer_watch", "timer_subscribe"):
@@ -241,47 +227,31 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pending[uid] = {"timer_op": op}
         user_state[uid] = "wait_timer_time"
         await query.message.edit_text(
-            "أرسل المدة مع الوحدة:\n"
-            "`h` ساعة، `m` دقيقة، `s` ثانية، `d` يوم، `mo` شهر\n"
-            "مثال: `3h` أو `30m` أو `10s`",
+            "أرسل المدة مع الوحدة:\nh ساعة، m دقيقة، s ثانية، d يوم، mo شهر\nمثال: 3h أو 30m أو 10s",
             reply_markup=cancel_keyboard(),
-            parse_mode="Markdown",
         )
         return
 
     if data == "menu_proxy":
         user_state[uid] = "wait_proxy"
         await query.message.edit_text(
-            "أرسل رابط البروكسي السكني:\n"
-            "`http://user:pass@host:port`\n"
-            "أو `socks5://user:pass@host:port`\n\n"
-            "(أرسل `مسح` لحذفه)",
+            "أرسل رابط البروكسي السكني:\nhttp://user:pass@host:port\nأو socks5://user:pass@host:port\n\n(أرسل: مسح لحذفه)",
             reply_markup=cancel_keyboard(),
-            parse_mode="Markdown",
         )
         return
 
     if data == "menu_cookie":
         user_state[uid] = "wait_cookie"
         await query.message.edit_text(
-            "أرسل كوكيز الحساب:\n"
-            "1) نص عادي: `SID=...; HSID=...; SAPISID=...`\n"
-            "2) ملف `cookies.txt`\n"
-            "3) JSON",
+            "أرسل كوكيز الحساب:\n1) نص عادي SID=...; SAPISID=...\n2) ملف cookies.txt\n3) JSON",
             reply_markup=cancel_keyboard(),
-            parse_mode="Markdown",
         )
         return
 
     if data == "menu_guide":
         user_state[uid] = None
         await query.message.edit_text(
-            "📱 جيب الكوكيز من تليفونك:\n"
-            "1) متصفح يدعم إضافات مثل Edge/Lemur.\n"
-            "2) إضافة Cookie-Editor أو Get cookies.txt.\n"
-            "3) سجّل دخول يوتيوب.\n"
-            "4) صدّر Header String.\n"
-            "5) ارسلها للبوت من زر 🍪 إضافة كوكيز حساب.",
+            "طريقة جلب الكوكيز:\n1) متصفح Edge أو Lemur.\n2) إضافة Cookie-Editor.\n3) سجل دخول يوتيوب.\n4) صدّر Header String.\n5) ارسلها للبوت من زر إضافة كوكيز حساب.",
             reply_markup=guide_keyboard(),
         )
         return
@@ -295,7 +265,6 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines = [f"📊 الحسابات: {len(accs)}"]
         for i, a in enumerate(accs, start=1):
             lines.append(f"- حساب {i}: authuser={a.get('authuser', '0')}")
-
         lines.append(f"\n👤 الأدمنية: {', '.join(str(x) for x in admins) if admins else 'لا يوجد'}")
         lines.append(f"🌐 البروكسي: {cfg['proxy_url'] if cfg['proxy_url'] else 'غير مفعل'}")
 
@@ -315,7 +284,6 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data == "menu_export":
         b64 = store.export_accounts_b64()
-
         if len(b64) > 3500:
             bio = io.BytesIO(b64.encode("utf-8"))
             bio.name = "accounts_b64.txt"
@@ -323,9 +291,8 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.message.edit_text("تم التصدير كملف ✅", reply_markup=main_menu_keyboard())
         else:
             await query.message.edit_text(
-                f"`{b64}`\n\nانسخها إلى `ACCOUNTS_COOKIES_B64`",
+                f"{b64}\n\nانسخها إلى ACCOUNTS_COOKIES_B64",
                 reply_markup=main_menu_keyboard(),
-                parse_mode="Markdown",
             )
         return
 
@@ -338,7 +305,6 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def handle_proxy_input(update: Update, text: str):
     cfg = store.load_config()
-
     if text.strip().lower() in ("مسح", "حذف", "none", "-", "clear"):
         cfg["proxy_url"] = ""
         store.save_config(cfg)
@@ -364,9 +330,7 @@ async def handle_cookie_input(update: Update, raw_text: str):
 
     added, skipped, total = store.add_accounts(accounts)
     await update.message.reply_text(
-        f"✅ تمت الإضافة: {added} حساب\n"
-        f"⏭ تم تخطي: {skipped}\n"
-        f"📊 المجموع: {total} حساب"
+        f"✅ تمت الإضافة: {added} حساب\n⏭ تم تخطي: {skipped}\n📊 المجموع: {total} حساب"
     )
 
 
@@ -405,10 +369,9 @@ async def run_operation(update: Update, op: str, link: str, count: int):
 
     await update.message.reply_text(
         f"🎯 {target_label}\n"
-        f"⏳ جاري تنفيذ `{op}` على {count} حساب"
+        f"⏳ جاري تنفيذ ({op}) على {count} حساب"
         + (f"\n⏱ موزعة على {duration} ثانية" if duration else "")
-        + (f"\n🌐 عبر البروكسي" if proxy_url else "\n🌐 بدون بروكسي"),
-        parse_mode="Markdown",
+        + (f"\n🌐 عبر البروكسي" if proxy_url else "\n🌐 بدون بروكسي")
     )
 
     success = 0
@@ -445,11 +408,7 @@ async def run_operation(update: Update, op: str, link: str, count: int):
             fail += 1
             errors.append(f"حساب {i}: {e}")
 
-    summary = (
-        f"✅ نجح: {success}\n"
-        f"❌ فشل: {fail}\n"
-        f"📊 المجموع: {count}"
-    )
+    summary = f"✅ نجح: {success}\n❌ فشل: {fail}\n📊 المجموع: {count}"
     if duration:
         summary += f"\n⏱ المدة: {duration} ثانية"
 
@@ -480,7 +439,6 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await start_cmd(update, context)
         return
 
-    # فتح إدارة الأدمن بالعربي
     if text.strip() in ("أدمن", "ادمن", "admin", "Admin"):
         if not is_owner(chat_id):
             await update.message.reply_text("❌ فقط المالك الأول يقدر يدير الأدمنية.")
@@ -496,18 +454,12 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             await update.message.reply_text("❌ أرسل رقم آيدي صحيح، مثال: 123456789")
             return
-
         if admin_id == OWNER_ID:
             await update.message.reply_text("هذا المالك الأول أصلاً.")
             return
-
         ok = store.add_admin(admin_id)
         user_state[chat_id] = None
-
-        if ok:
-            await update.message.reply_text(f"✅ تم إضافة الأدمن: {admin_id}")
-        else:
-            await update.message.reply_text("هذا المستخدم أدمن مسبقاً.")
+        await update.message.reply_text(f"✅ تم إضافة الأدمن: {admin_id}" if ok else "هذا المستخدم أدمن مسبقاً.")
         await show_menu(update)
         return
 
@@ -517,14 +469,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             await update.message.reply_text("❌ أرسل رقم آيدي صحيح.")
             return
-
         ok = store.remove_admin(admin_id)
         user_state[chat_id] = None
-
-        if ok:
-            await update.message.reply_text(f"✅ تم حذف الأدمن: {admin_id}")
-        else:
-            await update.message.reply_text("هذا المستخدم مو ضمن الأدمنية.")
+        await update.message.reply_text(f"✅ تم حذف الأدمن: {admin_id}" if ok else "هذا المستخدم مو ضمن الأدمنية.")
         await show_menu(update)
         return
 
@@ -546,12 +493,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             user_state[chat_id] = None
             await show_menu(update)
             return
-
         pending[chat_id]["link"] = text.strip()
         user_state[chat_id] = "wait_count"
-        await update.message.reply_text(
-            "أرسل العدد (عدد الحسابات اللي تريد تنفذ عليها العملية):"
-        )
+        await update.message.reply_text("أرسل العدد (مثال: 1 أو 5):")
         return
 
     if state == "wait_count":
@@ -560,13 +504,10 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             await update.message.reply_text("❌ أرسل رقم صحيح، مثال: 10")
             return
-
         op = pending.get(chat_id, {}).get("op")
         link = pending.get(chat_id, {}).get("link")
-
         user_state[chat_id] = None
         pending.pop(chat_id, None)
-
         await run_operation(update, op, link, count)
         await show_menu(update)
         return
@@ -575,17 +516,12 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             duration = parse_duration(text)
         except Exception:
-            await update.message.reply_text(
-                "❌ صيغة غير صحيحة. مثال: `3h` أو `30m` أو `10s`",
-                parse_mode="Markdown",
-            )
+            await update.message.reply_text("❌ صيغة غير صحيحة. مثال: 3h أو 30m أو 10s")
             return
-
         pending[chat_id]["timer_duration"] = duration
         user_state[chat_id] = "wait_timer_count"
         await update.message.reply_text(
-            f"✅ المدة: {duration} ثانية\n"
-            "أرسل العدد (عدد الحسابات اللي تكمل خلال هذه المدة):"
+            f"✅ المدة: {duration} ثانية\nأرسل العدد (عدد الحسابات اللي تكمل خلال هذه المدة):"
         )
         return
 
@@ -595,24 +531,14 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             await update.message.reply_text("❌ أرسل رقم صحيح، مثال: 100")
             return
-
         op = pending.get(chat_id, {}).get("timer_op")
         duration = pending.get(chat_id, {}).get("timer_duration")
-
         cfg = store.load_config()
-        cfg.setdefault("timers", {})[op] = {
-            "duration": duration,
-            "count": count,
-        }
+        cfg.setdefault("timers", {})[op] = {"duration": duration, "count": count}
         store.save_config(cfg)
-
         user_state[chat_id] = None
         pending.pop(chat_id, None)
-
-        await update.message.reply_text(
-            f"✅ تم حفظ مؤقت `{op}`: {duration} ثانية / {count} حساب",
-            parse_mode="Markdown",
-        )
+        await update.message.reply_text(f"✅ تم حفظ مؤقت {op}: {duration} ثانية / {count} حساب")
         await show_menu(update)
         return
 
@@ -644,6 +570,10 @@ async def on_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await show_menu(update)
 
 
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
+    print("ERROR:", context.error, flush=True)
+
+
 def main():
     app = Application.builder().token(BOT_TOKEN).build()
 
@@ -653,6 +583,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(filters.Document.ALL, on_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    app.add_error_handler(on_error)
 
     app.run_polling()
 
