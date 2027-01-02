@@ -18,6 +18,14 @@ CONSENT_COOKIE = "CONSENT=YES+cb.20210328-17-p0.en+FX+123"
 DEFAULT_POT_URL = "http://bgutil-ytdlp-pot-provider.railway.internal:4416"
 POT_PROVIDER_URL = (os.environ.get("POT_PROVIDER_URL") or DEFAULT_POT_URL).strip()
 
+AUTH_COOKIE_NAMES = {
+    "SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO",
+    "__Secure-1PSID", "__Secure-3PSID",
+    "__Secure-1PAPISID", "__Secure-3PAPISID",
+    "__Secure-1PSIDCC", "__Secure-3PSIDCC",
+    "__Secure-1PSIDTS", "__Secure-3PSIDTS",
+}
+
 
 def extract_sapisid(cookie_str: str) -> str:
     for part in cookie_str.split(";"):
@@ -58,7 +66,7 @@ def get_po_token(visitor_data: str = "", video_id: str = "") -> str:
         r = requests.post(
             f"{POT_PROVIDER_URL.rstrip('/')}/get_pot",
             json=payload,
-            timeout=15,
+            timeout=10,
         )
         if r.status_code == 200:
             data = r.json()
@@ -141,7 +149,7 @@ def _resolve_once(url: str, query: str, proxy_url: str = None):
                 "X-YouTube-Client-Version": WEB_VERSION,
             },
             proxies=proxies,
-            timeout=20,
+            timeout=15,
         )
         if r.status_code == 200:
             bid = r.json().get("endpoint", {}).get("browseEndpoint", {}).get("browseId", "")
@@ -165,7 +173,7 @@ def _resolve_once(url: str, query: str, proxy_url: str = None):
                 "Cookie": CONSENT_COOKIE,
             },
             proxies=proxies,
-            timeout=20,
+            timeout=15,
         )
         if r.status_code == 200:
             m = re.search(r'"channelId":"(UC[a-zA-Z0-9_-]{22})"', r.text)
@@ -184,7 +192,7 @@ def _resolve_once(url: str, query: str, proxy_url: str = None):
                 "Cookie": CONSENT_COOKIE,
             },
             proxies=proxies,
-            timeout=20,
+            timeout=15,
         )
         if r.status_code == 200:
             m = re.search(r'"channelId":"(UC[a-zA-Z0-9_-]{22})"', r.text)
@@ -252,7 +260,7 @@ def like_video(account: dict, video_id: str, proxy_url: str = None):
         headers=headers,
         json=body,
         proxies=_proxies(proxy_url),
-        timeout=20,
+        timeout=15,
     )
     return r.status_code == 200, r.status_code, r.text[:250]
 
@@ -270,22 +278,30 @@ def _cookie_string_to_playwright(cookie_str: str):
             continue
 
         is_secure_prefix = name.startswith("__Secure-") or name.startswith("__Host-")
-        is_google_auth = name.startswith("__Secure-") and ("PSID" in name or "PAPISID" in name or "PSIDCC" in name or "PSIDTS" in name)
+        is_samesite_none = name.startswith("__Secure-3") or name == "LOGIN_INFO"
+        is_httponly = name in AUTH_COOKIE_NAMES
 
-        domain = ".google.com" if is_google_auth else ".youtube.com"
-        cookie = {
+        base = {
             "name": name,
             "value": value,
-            "domain": domain,
             "path": "/",
-            "secure": True if is_secure_prefix else True,
-            "httpOnly": True if name in ("SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO") else False,
-            "sameSite": "None" if is_secure_prefix else "Lax",
+            "secure": True,
+            "httpOnly": is_httponly,
+            "sameSite": "None" if is_samesite_none else "Lax",
         }
-        cookies.append(cookie)
 
-        if domain == ".google.com" and not name.startswith("__Host-"):
-            cookies.append({**cookie, "domain": ".youtube.com"})
+        if name.startswith("__Host-"):
+            cookies.append({**base, "domain": "www.youtube.com"})
+            continue
+
+        if name in AUTH_COOKIE_NAMES:
+            cookies.append({**base, "domain": ".youtube.com"})
+            cookies.append({**base, "domain": ".google.com"})
+        else:
+            cookies.append({**base, "domain": ".youtube.com"})
+            if name in ("PREF", "VISITOR_INFO1_LIVE", "YSC", "GPS"):
+                cookies.append({**base, "domain": ".google.com"})
+
     return cookies
 
 
@@ -309,6 +325,7 @@ def _new_browser_context(p, account, proxy_url):
 
     launch_kwargs = {
         "headless": True,
+        "timeout": 25000,
         "args": [
             "--no-sandbox",
             "--disable-setuid-sandbox",
@@ -347,9 +364,9 @@ def _accept_cookies_if_any(page):
     ):
         try:
             btn = page.locator(sel).first
-            if btn.is_visible(timeout=1200):
+            if btn.is_visible():
                 btn.click()
-                time.sleep(0.8)
+                time.sleep(0.6)
                 break
         except Exception:
             pass
@@ -359,8 +376,9 @@ def _is_logged_out(page) -> bool:
     try:
         if "accounts.google.com" in page.url:
             return True
-        if page.locator('a[href*="ServiceLogin"]').count() > 0 and page.locator('#avatar-btn').count() == 0:
-            return True
+        if page.locator('a[href*="ServiceLogin"]').count() > 0:
+            if page.locator('#avatar-btn, ytd-masthead button[aria-label*="Account"]').count() == 0:
+                return True
     except Exception:
         pass
     return False
@@ -371,198 +389,139 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
 
     with sync_playwright() as p:
         browser, context = _new_browser_context(p, account, proxy_url)
-        page = context.new_page()
-        page.goto(f"https://www.youtube.com/channel/{channel_id}", wait_until="domcontentloaded", timeout=45000)
-        time.sleep(random.uniform(2.0, 3.5))
-        _accept_cookies_if_any(page)
-
-        if _is_logged_out(page):
-            browser.close()
-            return False, 401, "cookies invalid or proxy/ip mismatch (logged out)"
-
         try:
-            page.mouse.wheel(0, random.randint(250, 600))
-            time.sleep(1.0)
-        except Exception:
-            pass
+            page = context.new_page()
+            page.goto(
+                f"https://www.youtube.com/channel/{channel_id}",
+                wait_until="domcontentloaded",
+                timeout=25000,
+            )
+            time.sleep(random.uniform(1.5, 2.5))
+            _accept_cookies_if_any(page)
 
-        already_texts = ["Subscribed", "مشترك", "تم الاشتراك", "إلغاء الاشتراك"]
-        for txt in already_texts:
+            if _is_logged_out(page):
+                return False, 401, "logged out (cookies/proxy mismatch)"
+
             try:
-                if page.locator(f'button:has-text("{txt}")').count() > 0:
-                    browser.close()
-                    return True, 200, "already subscribed"
+                page.mouse.wheel(0, random.randint(250, 500))
+                time.sleep(0.8)
             except Exception:
                 pass
 
-        clicked = False
-        selectors = [
-            'yt-subscribe-button-view-model button',
-            'ytd-subscribe-button-renderer button',
-            '#subscribe-button button',
-            'button[aria-label*="Subscribe"]',
-            'button[aria-label*="اشتراك"]',
-            'button:has-text("Subscribe")',
-            'button:has-text("الاشتراك")',
-            'button:has-text("اشترك")',
-            'tp-yt-paper-button:has-text("Subscribe")',
-        ]
-        for sel in selectors:
+            for txt in ("Subscribed", "مشترك", "تم الاشتراك"):
+                try:
+                    if page.locator(f'button:has-text("{txt}")').count() > 0:
+                        return True, 200, "already subscribed"
+                except Exception:
+                    pass
+
+            selectors = [
+                'yt-subscribe-button-view-model button',
+                'ytd-subscribe-button-renderer button',
+                '#subscribe-button button',
+                'button[aria-label*="Subscribe"]',
+                'button[aria-label*="اشتراك"]',
+                'button:has-text("Subscribe")',
+                'button:has-text("الاشتراك")',
+                'button:has-text("اشترك")',
+            ]
+            for sel in selectors:
+                try:
+                    loc = page.locator(sel).first
+                    if loc.is_visible():
+                        loc.click()
+                        time.sleep(random.uniform(2.0, 3.0))
+                        return True, 200, "subscribed via browser"
+                except Exception:
+                    pass
+
+            return False, 404, "subscribe button not found"
+        finally:
             try:
-                loc = page.locator(sel).first
-                if loc.is_visible(timeout=3000):
-                    loc.click()
-                    clicked = True
-                    break
+                browser.close()
             except Exception:
                 pass
 
-        time.sleep(random.uniform(2.5, 4.0))
-        browser.close()
 
-        if clicked:
-            return True, 200, "subscribed via browser"
-        return False, 404, "subscribe button not found"
-
-
-def _browser_watch(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 20):
+def _browser_watch(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 35):
     from playwright.sync_api import sync_playwright
+
+    watch_seconds = max(35, int(watch_seconds or 0))
 
     with sync_playwright() as p:
         browser, context = _new_browser_context(p, account, proxy_url)
-        page = context.new_page()
-        page.goto(f"https://www.youtube.com/watch?v={video_id}", wait_until="domcontentloaded", timeout=45000)
-        time.sleep(random.uniform(2.0, 3.5))
-        _accept_cookies_if_any(page)
-
-        if _is_logged_out(page):
-            browser.close()
-            return False, 401, "cookies invalid or proxy/ip mismatch (logged out)"
-
-        # تشغيل الفيديو إن كان متوقف
         try:
-            page.locator("video").first.wait_for(timeout=15000)
-        except Exception:
-            pass
+            page = context.new_page()
+            page.goto(
+                f"https://www.youtube.com/watch?v={video_id}",
+                wait_until="domcontentloaded",
+                timeout=25000,
+            )
+            time.sleep(random.uniform(1.5, 2.5))
+            _accept_cookies_if_any(page)
 
-        try:
-            page.evaluate("""() => {
-                const v = document.querySelector('video');
-                if (v) { v.muted = true; v.play().catch(()=>{}); }
-            }""")
-        except Exception:
-            pass
+            if _is_logged_out(page):
+                return False, 401, "logged out (cookies/proxy mismatch)"
 
-        try:
-            page.locator('button.ytp-large-play-button').first.click(timeout=3000)
-        except Exception:
-            pass
-
-        time.sleep(random.uniform(1.0, 2.0))
-        try:
-            page.mouse.wheel(0, random.randint(200, 500))
-        except Exception:
-            pass
-
-        played = 0
-        end_time = time.time() + watch_seconds
-        while time.time() < end_time:
             try:
-                t = page.evaluate("() => { const v=document.querySelector('video'); return v ? v.currentTime : 0; }")
-                played = max(played, int(t or 0))
+                page.locator("video").first.wait_for(timeout=12000)
+            except Exception:
+                return False, 404, "video element not found"
+
+            # إلغاء الكتم وتشغيل الفيديو
+            try:
+                page.evaluate("""() => {
+                    const v = document.querySelector('video');
+                    if (v) {
+                        v.muted = false;
+                        v.volume = 0.05;
+                        v.play().catch(()=>{ v.muted = true; v.play().catch(()=>{}); });
+                    }
+                }""")
             except Exception:
                 pass
-            time.sleep(1.5)
 
-        browser.close()
-        if played > 0:
-            return True, 200, f"watched {played}s"
-        return False, 200, "video did not start playing"
+            try:
+                page.locator('button.ytp-large-play-button').first.click(timeout=1500)
+            except Exception:
+                pass
+
+            started_at = time.time()
+            max_time = 0
+            while time.time() - started_at < watch_seconds:
+                try:
+                    st = page.evaluate("""() => {
+                        const v = document.querySelector('video');
+                        if (!v) return {t:0, paused:true};
+                        if (v.paused) { v.play().catch(()=>{}); }
+                        return {t: v.currentTime || 0, paused: v.paused};
+                    }""")
+                    max_time = max(max_time, int(st.get("t", 0)))
+                except Exception:
+                    pass
+                time.sleep(1.5)
+
+            if max_time > 0:
+                return True, 200, f"watched {max_time}s (logged-in browser)"
+            return False, 200, "video did not advance"
+        finally:
+            try:
+                browser.close()
+            except Exception:
+                pass
 
 
-def _tracking_url(pt: dict, key: str):
-    v = pt.get(key)
-    if isinstance(v, dict):
-        return v.get("baseUrl")
-    if isinstance(v, str):
-        return v
-    return None
-
-
-def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 20):
+def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 35):
+    # لا نرجع لطلب JSON العادي لأنه لا يسجل مشاهدة فعلية
     try:
-        ok, status, preview = _browser_watch(account, video_id, proxy_url, watch_seconds)
-        if ok:
-            return True, status, preview
-        browser_err = preview
+        return _browser_watch(account, video_id, proxy_url, watch_seconds)
     except Exception as e:
-        browser_err = str(e)
-
-    visitor = extract_visitor_data(account["cookie"])
-    po_token = get_po_token(visitor_data=visitor, video_id=video_id)
-
-    headers = _headers(
-        account,
-        "https://www.youtube.com",
-        f"https://www.youtube.com/watch?v={video_id}",
-        {"Content-Type": "application/json"},
-    )
-    body = {
-        "context": _context_web(visitor),
-        "videoId": video_id,
-        "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}},
-    }
-    if po_token:
-        body["serviceIntegrityDimensions"] = {"poToken": po_token}
-
-    r = requests.post(
-        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-        headers=headers,
-        json=body,
-        proxies=_proxies(proxy_url),
-        timeout=20,
-    )
-    msg = r.text[:200]
-    if browser_err:
-        msg += f" | browser_err={browser_err[:120]}"
-    return r.status_code == 200, r.status_code, msg
+        return False, 500, f"browser_error: {e}"
 
 
 def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
-    browser_err = ""
+    # لا نرجع لطلب API الوهمي لأنه يعطي HTTP 200 بدون احتساب عام
     try:
-        ok, status, preview = _browser_subscribe(account, channel_id, proxy_url)
-        if ok:
-            return True, status, preview
-        browser_err = preview
+        return _browser_subscribe(account, channel_id, proxy_url)
     except Exception as e:
-        browser_err = str(e)
-
-    visitor = extract_visitor_data(account["cookie"])
-    po_token = get_po_token(visitor_data=visitor)
-
-    headers = _headers(
-        account,
-        "https://www.youtube.com",
-        f"https://www.youtube.com/channel/{channel_id}",
-        {"Content-Type": "application/json"},
-    )
-    body = {
-        "context": _context_web(visitor),
-        "channelIds": [channel_id],
-        "params": "EgIIAhgA",
-    }
-    if po_token:
-        body["serviceIntegrityDimensions"] = {"poToken": po_token}
-
-    r = requests.post(
-        "https://www.youtube.com/youtubei/v1/subscription/subscribe?prettyPrint=false",
-        headers=headers,
-        json=body,
-        proxies=_proxies(proxy_url),
-        timeout=20,
-    )
-    msg = r.text[:200]
-    if browser_err:
-        msg += f" | browser_err={browser_err[:120]}"
-    return r.status_code == 200, r.status_code, msg
+        return False, 500, f"browser_error: {e}"
