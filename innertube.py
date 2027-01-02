@@ -26,6 +26,22 @@ AUTH_COOKIE_NAMES = {
     "__Secure-1PSIDTS", "__Secure-3PSIDTS",
 }
 
+BLOCKED_DOMAINS = (
+    "doubleclick.net",
+    "googlesyndication.com",
+    "google-analytics.com",
+    "googletagmanager.com",
+    "googletagservices.com",
+    "googleadservices.com",
+    "ads.youtube.com",
+    "static.doubleclick.net",
+    "googleads.g.doubleclick.net",
+    "pagead2.googlesyndication.com",
+    "youtube.com/pagead/",
+    "youtube.com/ptracking",
+    "youtube.com/api/stats/ads",
+)
+
 
 def extract_sapisid(cookie_str: str) -> str:
     for part in cookie_str.split(";"):
@@ -283,7 +299,6 @@ def _cookie_string_to_playwright(cookie_str: str):
             value = "hl=en&gl=US&f6=40000000"
             has_pref = True
 
-        is_secure_prefix = name.startswith("__Secure-") or name.startswith("__Host-")
         is_samesite_none = name.startswith("__Secure-3") or name == "LOGIN_INFO"
         is_httponly = name in AUTH_COOKIE_NAMES
 
@@ -386,20 +401,50 @@ def _build_playwright_proxy(proxy_url: str):
     return proxy
 
 
-def _new_browser_context(p, account, proxy_url):
+def _route_handler(route, request, block_media=True):
+    try:
+        url = (request.url or "").lower()
+        rtype = request.resource_type
+
+        if any(d in url for d in BLOCKED_DOMAINS):
+            route.abort()
+            return
+
+        if rtype in ("image", "font"):
+            route.abort()
+            return
+
+        if block_media and rtype == "media":
+            route.abort()
+            return
+
+        route.continue_()
+    except Exception:
+        try:
+            route.continue_()
+        except Exception:
+            pass
+
+
+def _new_browser_context(p, account, proxy_url, block_media=True):
     ua = account.get("user_agent") or DEFAULT_UA
     pw_proxy = _build_playwright_proxy(proxy_url)
 
     launch_kwargs = {
         "headless": True,
         "timeout": 25000,
+        "ignore_default_args": ["--enable-automation"],
         "args": [
             "--no-sandbox",
             "--disable-setuid-sandbox",
             "--disable-dev-shm-usage",
             "--disable-gpu",
+            "--disable-infobars",
             "--disable-blink-features=AutomationControlled",
             "--autoplay-policy=no-user-gesture-required",
+            "--disable-background-networking",
+            "--disable-sync",
+            "--metrics-recording-only",
             "--window-size=1366,768",
         ],
     }
@@ -417,6 +462,7 @@ def _new_browser_context(p, account, proxy_url):
     context.add_init_script(
         "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
     )
+    context.route("**/*", lambda route, request: _route_handler(route, request, block_media=block_media))
     context.add_cookies(_cookie_string_to_playwright(account["cookie"]))
     return browser, context
 
@@ -429,16 +475,37 @@ def _dismiss_overlays(page):
         'button:has-text("Reject")',
         'tp-yt-paper-button:has-text("Reject all")',
         'tp-yt-paper-button:has-text("Accept all")',
+        'button:has-text("قبول الكل")',
+        'button:has-text("رفض الكل")',
         'button[aria-label="Close"]',
     ]
-    for sel in selectors:
+    for _ in range(3):
+        clicked = False
+        for sel in selectors:
+            try:
+                loc = page.locator(sel).first
+                if loc.is_visible(timeout=800):
+                    loc.click()
+                    time.sleep(0.5)
+                    clicked = True
+                    break
+            except Exception:
+                pass
         try:
-            loc = page.locator(sel).first
-            if loc.is_visible(timeout=800):
-                loc.click()
-                time.sleep(0.4)
+            page.evaluate("""() => {
+                const sels = ['tp-yt-paper-button', 'button'];
+                const words = ['accept all', 'reject all', 'قبول الكل', 'رفض الكل', 'accept', 'reject'];
+                const root = document.querySelector('ytd-consent-bump-v2-lightbox, tp-yt-paper-dialog');
+                if (!root) return;
+                for (const el of root.querySelectorAll(sels.join(','))) {
+                    const t = (el.innerText || '').trim().toLowerCase();
+                    if (words.some(w => t.includes(w))) { el.click(); break; }
+                }
+            }""")
         except Exception:
             pass
+        if not clicked:
+            time.sleep(0.4)
 
 
 def _check_blocked_or_logged_out(page):
@@ -459,14 +526,32 @@ def _check_blocked_or_logged_out(page):
     return None
 
 
+def _is_logged_in(page):
+    try:
+        if page.locator('#avatar-btn, ytd-topbar-menu-button-renderer, button[aria-label*="Account"], button[aria-label*="الحساب"]').count() > 0:
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _get_header_subscribe_button(page):
     selectors = [
-        "#page-header yt-subscribe-button-view-model button",
+        "yt-page-header-view-model yt-subscribe-button-view-model button",
+        "ytd-tabbed-page-header yt-subscribe-button-view-model button",
         "ytd-c4-tabbed-header-renderer yt-subscribe-button-view-model button",
         "ytd-channel-header-renderer yt-subscribe-button-view-model button",
+        "#page-header yt-subscribe-button-view-model button",
         "#channel-header yt-subscribe-button-view-model button",
+        "#page-header ytd-subscribe-button-renderer button",
         "#subscribe-button button",
         "yt-subscribe-button-view-model button",
+        "ytd-subscribe-button-renderer button",
+        "button[aria-label*='Subscribe']",
+        "button[aria-label*='اشتراك']",
+        "button:has-text('Subscribe')",
+        "button:has-text('الاشتراك')",
+        "button:has-text('اشترك')",
     ]
     for sel in selectors:
         try:
@@ -475,6 +560,35 @@ def _get_header_subscribe_button(page):
                 return loc
         except Exception:
             continue
+
+    # بحث JS احتياطي في الهيدر عن زر نصه Subscribe/Subscribed
+    try:
+        handle = page.evaluate_handle("""() => {
+            const roots = [
+                document.querySelector('#page-header'),
+                document.querySelector('yt-page-header-view-model'),
+                document.querySelector('ytd-tabbed-page-header'),
+                document.querySelector('ytd-c4-tabbed-header-renderer'),
+                document.querySelector('ytd-channel-header-renderer'),
+                document.body
+            ].filter(Boolean);
+            const words = ['subscribe', 'subscribed', 'unsubscribe', 'اشتراك', 'مشترك', 'اشترك'];
+            for (const root of roots) {
+                for (const b of root.querySelectorAll('button, tp-yt-paper-button')) {
+                    const t = ((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).toLowerCase();
+                    if (words.some(w => t.includes(w))) {
+                        return b;
+                    }
+                }
+            }
+            return null;
+        }""")
+        element = handle.as_element()
+        if element:
+            return element
+    except Exception:
+        pass
+
     return None
 
 
@@ -482,7 +596,7 @@ def _get_header_subscribe_state(btn):
     if btn is None:
         return "unknown"
     try:
-        txt = (btn.inner_text(timeout=1500) or "").strip().lower()
+        txt = (btn.inner_text() or "").strip().lower()
     except Exception:
         txt = ""
     try:
@@ -510,47 +624,60 @@ def _get_header_subscribe_state(btn):
     return "unknown"
 
 
+def _wait_header(page, timeout_s=20):
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        _dismiss_overlays(page)
+        block = _check_blocked_or_logged_out(page)
+        if block:
+            return None, block
+        btn = _get_header_subscribe_button(page)
+        if btn is not None:
+            return btn, None
+        time.sleep(0.6)
+    return None, "header subscribe button not found"
+
+
 def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
-        browser, context = _new_browser_context(p, account, proxy_url)
+        browser, context = _new_browser_context(p, account, proxy_url, block_media=True)
         try:
             page = context.new_page()
             url = f"https://www.youtube.com/channel/{channel_id}"
-            page.goto(url, wait_until="domcontentloaded", timeout=25000)
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
             time.sleep(random.uniform(1.5, 2.5))
             _dismiss_overlays(page)
 
-            block = _check_blocked_or_logged_out(page)
-            if block:
-                print(f"[SUB DIAG] block={block} url={page.url}", flush=True)
-                return False, 401, block
-
-            btn = None
-            for _ in range(15):
-                btn = _get_header_subscribe_button(page)
-                if btn is not None:
-                    break
-                time.sleep(0.5)
-
-            if btn is None:
-                return False, 404, "header subscribe button not found"
+            btn, err = _wait_header(page, timeout_s=20)
+            if err:
+                title = ""
+                try:
+                    title = page.title()
+                except Exception:
+                    pass
+                logged = _is_logged_in(page)
+                print(
+                    f"[SUB DIAG] err={err} url={page.url} title={title[:60]} logged_in={logged}",
+                    flush=True,
+                )
+                status = 401 if not logged else 404
+                return False, status, f"{err} | logged_in={logged} | url={page.url[:80]} | title={title[:40]}"
 
             state = _get_header_subscribe_state(btn)
             print(f"[SUB DIAG] before state={state} url={page.url}", flush=True)
 
             if state == "subscribed":
-                # تأكيد بـ reload إنه مشترك فعلاً من السيرفر
                 page.reload(wait_until="domcontentloaded", timeout=20000)
-                time.sleep(1.5)
+                time.sleep(1.2)
                 _dismiss_overlays(page)
-                btn = _get_header_subscribe_button(page)
-                state = _get_header_subscribe_state(btn)
-                if state == "subscribed":
+                btn2, err2 = _wait_header(page, timeout_s=12)
+                state2 = _get_header_subscribe_state(btn2)
+                if state2 == "subscribed":
                     _merge_context_cookies(account, context)
                     return True, 200, "already subscribed (verified)"
-                print(f"[SUB DIAG] optimistic state reverted to {state}", flush=True)
+                state = state2
 
             try:
                 btn = _get_header_subscribe_button(page)
@@ -562,7 +689,6 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
             time.sleep(random.uniform(2.0, 3.0))
             _dismiss_overlays(page)
 
-            # كشف نافذة تحقق/كابتشا
             try:
                 dialog_text = page.evaluate("""() => {
                     const d = document.querySelector('tp-yt-paper-dialog, yt-confirm-dialog-renderer, ytd-consent-bump-v2-lightbox');
@@ -574,25 +700,18 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
             except Exception:
                 pass
 
-            # أهم خطوة: Reload للتأكد من الحالة الحقيقية من السيرفر
             page.reload(wait_until="domcontentloaded", timeout=20000)
-            time.sleep(random.uniform(1.5, 2.5))
+            time.sleep(random.uniform(1.2, 2.0))
             _dismiss_overlays(page)
 
             block = _check_blocked_or_logged_out(page)
             if block:
                 return False, 401, block
 
-            btn_after = None
-            for _ in range(10):
-                btn_after = _get_header_subscribe_button(page)
-                if btn_after is not None:
-                    break
-                time.sleep(0.5)
-
+            btn_after, err_after = _wait_header(page, timeout_s=12)
             state_after = _get_header_subscribe_state(btn_after)
             _merge_context_cookies(account, context)
-            print(f"[SUB DIAG] after reload state={state_after}", flush=True)
+            print(f"[SUB DIAG] after reload state={state_after} err={err_after}", flush=True)
 
             if state_after == "subscribed":
                 return True, 200, "subscribed (verified after reload)"
@@ -611,7 +730,7 @@ def _browser_watch(account: dict, video_id: str, proxy_url: str = None, watch_se
     watch_seconds = max(35, int(watch_seconds or 0))
 
     with sync_playwright() as p:
-        browser, context = _new_browser_context(p, account, proxy_url)
+        browser, context = _new_browser_context(p, account, proxy_url, block_media=False)
         try:
             page = context.new_page()
             page.goto(
