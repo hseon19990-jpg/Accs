@@ -18,33 +18,21 @@ CONSENT_COOKIE = "CONSENT=YES+cb.20210328-17-p0.en+FX+123"
 DEFAULT_POT_URL = "http://bgutil-ytdlp-pot-provider.railway.internal:4416"
 POT_PROVIDER_URL = (os.environ.get("POT_PROVIDER_URL") or DEFAULT_POT_URL).strip()
 
-# كوكيز الجلسة الأساسية: لا نلمسها أبداً
 CORE_AUTH_COOKIES = {
     "SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO",
     "__Secure-1PSID", "__Secure-3PSID",
     "__Secure-1PAPISID", "__Secure-3PAPISID",
 }
-
-# كوكيز تدور وتتجدد تلقائياً: نحدّثها فقط إذا غير فارغة
 ROTATING_COOKIES = {
     "__Secure-1PSIDTS", "__Secure-3PSIDTS",
     "__Secure-1PSIDCC", "__Secure-3PSIDCC",
 }
-
 BLOCKED_DOMAINS = (
-    "doubleclick.net",
-    "googlesyndication.com",
-    "google-analytics.com",
-    "googletagmanager.com",
-    "googletagservices.com",
-    "googleadservices.com",
-    "ads.youtube.com",
-    "static.doubleclick.net",
-    "googleads.g.doubleclick.net",
-    "pagead2.googlesyndication.com",
-    "youtube.com/pagead/",
-    "youtube.com/ptracking",
-    "youtube.com/api/stats/ads",
+    "doubleclick.net", "googlesyndication.com", "google-analytics.com",
+    "googletagmanager.com", "googletagservices.com", "googleadservices.com",
+    "ads.youtube.com", "static.doubleclick.net", "googleads.g.doubleclick.net",
+    "pagead2.googlesyndication.com", "youtube.com/pagead/",
+    "youtube.com/ptracking", "youtube.com/api/stats/ads",
 )
 
 
@@ -62,6 +50,24 @@ def extract_visitor_data(cookie_str: str) -> str:
         if k.strip() == "VISITOR_INFO1_LIVE":
             return v.strip()
     return ""
+
+
+def cookie_pairs(cookie_str: str) -> dict:
+    pairs = {}
+    for part in cookie_str.split(";"):
+        k, sep, v = part.strip().partition("=")
+        if sep and k.strip():
+            pairs[k.strip()] = v.strip()
+    return pairs
+
+
+def missing_core_cookies(account: dict) -> list:
+    pairs = cookie_pairs(account.get("cookie", ""))
+    required = ["SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO"]
+    missing = [c for c in required if not pairs.get(c)]
+    if not (pairs.get("__Secure-1PSID") or pairs.get("__Secure-3PSID")):
+        missing.append("__Secure-1PSID/__Secure-3PSID")
+    return missing
 
 
 def sapisidhash(sapisid: str) -> str:
@@ -84,11 +90,7 @@ def get_po_token(visitor_data: str = "", video_id: str = "") -> str:
         payload = {"client": "WEB", "visitor_data": visitor_data}
         if video_id:
             payload["video_id"] = video_id
-        r = requests.post(
-            f"{POT_PROVIDER_URL.rstrip('/')}/get_pot",
-            json=payload,
-            timeout=10,
-        )
+        r = requests.post(f"{POT_PROVIDER_URL.rstrip('/')}/get_pot", json=payload, timeout=10)
         if r.status_code == 200:
             data = r.json()
             return data.get("po_token") or data.get("poToken") or ""
@@ -98,28 +100,14 @@ def get_po_token(visitor_data: str = "", video_id: str = "") -> str:
 
 
 def _context_web(visitor_data=""):
-    ctx = {
-        "client": {
-            "clientName": "WEB",
-            "clientVersion": WEB_VERSION,
-            "hl": "en",
-            "gl": "US",
-        }
-    }
+    ctx = {"client": {"clientName": "WEB", "clientVersion": WEB_VERSION, "hl": "en", "gl": "US"}}
     if visitor_data:
         ctx["client"]["visitorData"] = visitor_data
     return ctx
 
 
 def _context_tv(visitor_data=""):
-    ctx = {
-        "client": {
-            "clientName": "TVHTML5",
-            "clientVersion": TV_VERSION,
-            "hl": "en",
-            "gl": "US",
-        }
-    }
+    ctx = {"client": {"clientName": "TVHTML5", "clientVersion": TV_VERSION, "hl": "en", "gl": "US"}}
     if visitor_data:
         ctx["client"]["visitorData"] = visitor_data
     return ctx
@@ -131,7 +119,6 @@ def _headers(account, origin, referer, extra=None, client_name="1", client_versi
     authuser = str(account.get("authuser", "0"))
     sapisid = extract_sapisid(cookie)
     visitor = extract_visitor_data(cookie)
-
     headers = {
         "Cookie": cookie,
         "Authorization": sapisidhash(sapisid),
@@ -156,21 +143,12 @@ def _resolve_once(url: str, query: str, proxy_url: str = None):
     m_direct = re.search(r"/channel/(UC[a-zA-Z0-9_-]{22})", url)
     if m_direct:
         return m_direct.group(1)
-
     try:
         r = requests.post(
             "https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false",
             json={"context": _context_web(), "url": url},
-            headers={
-                "User-Agent": DEFAULT_UA,
-                "Content-Type": "application/json",
-                "Accept-Encoding": "gzip, deflate",
-                "Cookie": CONSENT_COOKIE,
-                "X-YouTube-Client-Name": "1",
-                "X-YouTube-Client-Version": WEB_VERSION,
-            },
-            proxies=proxies,
-            timeout=15,
+            headers={"User-Agent": DEFAULT_UA, "Content-Type": "application/json", "Accept-Encoding": "gzip, deflate", "Cookie": CONSENT_COOKIE, "X-YouTube-Client-Name": "1", "X-YouTube-Client-Version": WEB_VERSION},
+            proxies=proxies, timeout=15,
         )
         if r.status_code == 200:
             bid = r.json().get("endpoint", {}).get("browseEndpoint", {}).get("browseId", "")
@@ -181,20 +159,13 @@ def _resolve_once(url: str, query: str, proxy_url: str = None):
                 return m.group(1)
     except Exception:
         pass
-
     try:
         q = query.lstrip("@") if query.startswith("@") else query
         r = requests.post(
             "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
             json={"context": _context_web(), "query": q},
-            headers={
-                "User-Agent": DEFAULT_UA,
-                "Content-Type": "application/json",
-                "Accept-Encoding": "gzip, deflate",
-                "Cookie": CONSENT_COOKIE,
-            },
-            proxies=proxies,
-            timeout=15,
+            headers={"User-Agent": DEFAULT_UA, "Content-Type": "application/json", "Accept-Encoding": "gzip, deflate", "Cookie": CONSENT_COOKIE},
+            proxies=proxies, timeout=15,
         )
         if r.status_code == 200:
             m = re.search(r'"channelId":"(UC[a-zA-Z0-9_-]{22})"', r.text)
@@ -202,19 +173,8 @@ def _resolve_once(url: str, query: str, proxy_url: str = None):
                 return m.group(1)
     except Exception:
         pass
-
     try:
-        r = requests.get(
-            url,
-            headers={
-                "User-Agent": DEFAULT_UA,
-                "Accept-Language": "en-US,en;q=0.9",
-                "Accept-Encoding": "gzip, deflate",
-                "Cookie": CONSENT_COOKIE,
-            },
-            proxies=proxies,
-            timeout=15,
-        )
+        r = requests.get(url, headers={"User-Agent": DEFAULT_UA, "Accept-Language": "en-US,en;q=0.9", "Accept-Encoding": "gzip, deflate", "Cookie": CONSENT_COOKIE}, proxies=proxies, timeout=15)
         if r.status_code == 200:
             m = re.search(r'"channelId":"(UC[a-zA-Z0-9_-]{22})"', r.text)
             if m:
@@ -229,23 +189,16 @@ def resolve_channel_id(target: str, proxy_url: str = None) -> str:
     if re.fullmatch(r"UC[a-zA-Z0-9_-]{22}", target):
         return target
     if target.startswith("@"):
-        url = f"https://www.youtube.com/{target}"
-        query = target
+        url, query = f"https://www.youtube.com/{target}", target
     elif target.startswith("http"):
         url = target
         m = re.search(r"@([A-Za-z0-9_.-]+)", target)
         query = f"@{m.group(1)}" if m else target
     else:
-        url = f"https://www.youtube.com/@{target}"
-        query = target
-
-    res = _resolve_once(url, query, None)
+        url, query = f"https://www.youtube.com/@{target}", target
+    res = _resolve_once(url, query, None) or (_resolve_once(url, query, proxy_url) if proxy_url else None)
     if res:
         return res
-    if proxy_url:
-        res = _resolve_once(url, query, proxy_url)
-        if res:
-            return res
     raise ValueError("تعذر استخراج Channel ID. جرب @handle أو UC...")
 
 
@@ -262,64 +215,34 @@ def extract_video_id(target: str) -> str:
 def like_video(account: dict, video_id: str, proxy_url: str = None):
     visitor = extract_visitor_data(account["cookie"])
     po_token = get_po_token(visitor_data=visitor, video_id=video_id)
-
-    headers = _headers(
-        account,
-        "https://www.youtube.com",
-        f"https://www.youtube.com/watch?v={video_id}",
-        {"Content-Type": "application/json"},
-    )
-    body = {
-        "context": _context_tv(visitor),
-        "target": {"videoId": video_id},
-    }
+    headers = _headers(account, "https://www.youtube.com", f"https://www.youtube.com/watch?v={video_id}", {"Content-Type": "application/json"})
+    body = {"context": _context_tv(visitor), "target": {"videoId": video_id}}
     if po_token:
         body["serviceIntegrityDimensions"] = {"poToken": po_token}
-
-    r = requests.post(
-        "https://www.youtube.com/youtubei/v1/like/like?prettyPrint=false",
-        headers=headers,
-        json=body,
-        proxies=_proxies(proxy_url),
-        timeout=15,
-    )
+    r = requests.post("https://www.youtube.com/youtubei/v1/like/like?prettyPrint=false", headers=headers, json=body, proxies=_proxies(proxy_url), timeout=15)
     return r.status_code == 200, r.status_code, r.text[:250]
 
 
 def _cookie_string_to_playwright(cookie_str: str):
     cookies = []
     has_pref = False
-
     for part in cookie_str.split(";"):
         part = part.strip()
         if not part or "=" not in part:
             continue
         name, value = part.split("=", 1)
-        name = name.strip()
-        value = value.strip()
+        name, value = name.strip(), value.strip()
         if not name:
             continue
-
         if name == "PREF":
             value = "hl=en&gl=US&f6=40000000"
             has_pref = True
-
         is_samesite_none = name.startswith("__Secure-3") or name == "LOGIN_INFO"
         is_httponly = name in CORE_AUTH_COOKIES or name in ROTATING_COOKIES
-
-        base = {
-            "name": name,
-            "value": value,
-            "path": "/",
-            "secure": True,
-            "httpOnly": is_httponly,
-            "sameSite": "None" if is_samesite_none else "Lax",
-        }
-
+        base = {"name": name, "value": value, "path": "/", "secure": True, "httpOnly": is_httponly, "sameSite": "None" if is_samesite_none else "Lax"}
         if name.startswith("__Host-"):
             cookies.append({**base, "domain": "www.youtube.com"})
             continue
-
         if name in CORE_AUTH_COOKIES or name in ROTATING_COOKIES:
             cookies.append({**base, "domain": ".youtube.com"})
             cookies.append({**base, "domain": ".google.com"})
@@ -327,34 +250,19 @@ def _cookie_string_to_playwright(cookie_str: str):
             cookies.append({**base, "domain": ".youtube.com"})
             if name in ("VISITOR_INFO1_LIVE", "YSC", "GPS", "PREF"):
                 cookies.append({**base, "domain": ".google.com"})
-
     if not has_pref:
-        pref_cookie = {
-            "name": "PREF",
-            "value": "hl=en&gl=US&f6=40000000",
-            "path": "/",
-            "secure": True,
-            "httpOnly": False,
-            "sameSite": "Lax",
-        }
+        pref_cookie = {"name": "PREF", "value": "hl=en&gl=US&f6=40000000", "path": "/", "secure": True, "httpOnly": False, "sameSite": "Lax"}
         cookies.append({**pref_cookie, "domain": ".youtube.com"})
         cookies.append({**pref_cookie, "domain": ".google.com"})
-
     return cookies
 
 
 def _merge_context_cookies_safe(account: dict, context, is_logged_in: bool):
-    """
-    لا نلمس كوكيز الجلسة الأساسية (CORE_AUTH_COOKIES) إطلاقاً.
-    نحدّث فقط كوكيز التدوير (ROTATING_COOKIES) إذا المتصفح مسجل دخول وقيمها غير فارغة.
-    """
     if not is_logged_in:
         return
-
     try:
         old_cookie = account.get("cookie", "")
-        pairs = {}
-        order = []
+        pairs, order = {}, []
         for part in old_cookie.split(";"):
             k, sep, v = part.strip().partition("=")
             if sep and k.strip():
@@ -362,27 +270,19 @@ def _merge_context_cookies_safe(account: dict, context, is_logged_in: bool):
                 if kk not in pairs:
                     order.append(kk)
                 pairs[kk] = v.strip()
-
         changed = False
         for c in context.cookies():
-            name = c.get("name", "").strip()
-            value = c.get("value", "")
-            if not name or not value:
-                continue
-            if name in ROTATING_COOKIES:
-                if pairs.get(name) != value:
-                    pairs[name] = value
-                    if name not in order:
-                        order.append(name)
-                    changed = True
-
+            name, value = c.get("name", "").strip(), c.get("value", "")
+            if name in ROTATING_COOKIES and value and pairs.get(name) != value:
+                pairs[name] = value
+                if name not in order:
+                    order.append(name)
+                changed = True
         if not changed:
             return
-
         new_cookie = "; ".join(f"{k}={pairs[k]}" for k in order if k in pairs)
         extract_sapisid(new_cookie)
         account["cookie"] = new_cookie
-
         try:
             import store
             old_fp = extract_sapisid(old_cookie)
@@ -406,8 +306,7 @@ def _build_playwright_proxy(proxy_url: str):
         return None
     p = urlparse(proxy_url)
     scheme = p.scheme or "http"
-    server = f"{scheme}://{p.hostname}:{p.port}"
-    proxy = {"server": server}
+    proxy = {"server": f"{scheme}://{p.hostname}:{p.port}"}
     if p.username:
         proxy["username"] = unquote(p.username)
     if p.password:
@@ -419,19 +318,15 @@ def _route_handler(route, request, block_media=True):
     try:
         url = (request.url or "").lower()
         rtype = request.resource_type
-
         if any(d in url for d in BLOCKED_DOMAINS):
             route.abort()
             return
-
         if rtype in ("image", "font", "beacon"):
             route.abort()
             return
-
         if block_media and rtype == "media":
             route.abort()
             return
-
         route.continue_()
     except Exception:
         try:
@@ -443,48 +338,34 @@ def _route_handler(route, request, block_media=True):
 def _new_browser_context(p, account, proxy_url, block_media=True):
     ua = account.get("user_agent") or DEFAULT_UA
     pw_proxy = _build_playwright_proxy(proxy_url)
-
     launch_kwargs = {
         "headless": True,
         "timeout": 25000,
         "ignore_default_args": ["--enable-automation"],
         "args": [
-            "--no-sandbox",
-            "--disable-setuid-sandbox",
-            "--disable-dev-shm-usage",
-            "--disable-gpu",
-            "--disable-infobars",
-            "--disable-blink-features=AutomationControlled",
-            "--autoplay-policy=no-user-gesture-required",
-            "--disable-background-networking",
-            "--disable-sync",
-            "--metrics-recording-only",
-            "--window-size=1366,768",
+            "--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage",
+            "--disable-gpu", "--disable-infobars", "--disable-blink-features=AutomationControlled",
+            "--autoplay-policy=no-user-gesture-required", "--disable-background-networking",
+            "--disable-sync", "--metrics-recording-only", "--window-size=1366,768",
         ],
     }
     if pw_proxy:
         launch_kwargs["proxy"] = pw_proxy
-
     browser = p.chromium.launch(**launch_kwargs)
     context = browser.new_context(
-        user_agent=ua,
-        viewport={"width": 1366, "height": 768},
-        locale="en-US",
-        timezone_id="UTC",
-        service_workers="block",
+        user_agent=ua, viewport={"width": 1366, "height": 768}, locale="en-US",
+        timezone_id="UTC", service_workers="block",
         extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
     )
-    context.add_init_script(
-        "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
-    )
+    context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
     context.route("**/*", lambda route, request: _route_handler(route, request, block_media=block_media))
     context.add_cookies(_cookie_string_to_playwright(account["cookie"]))
     return browser, context
 
 
-def _safe_goto(page, url, timeout=20000):
+def _safe_goto(page, url, timeout=25000):
     try:
-        page.goto(url, wait_until="commit", timeout=timeout)
+        page.goto(url, wait_until="domcontentloaded", timeout=timeout)
         return True, None
     except Exception as e:
         msg = str(e)
@@ -495,39 +376,22 @@ def _safe_goto(page, url, timeout=20000):
 
 def _dismiss_overlays(page):
     selectors = [
-        'button:has-text("Accept all")',
-        'button:has-text("Reject all")',
-        'button:has-text("Accept")',
-        'button:has-text("Reject")',
-        'tp-yt-paper-button:has-text("Reject all")',
-        'tp-yt-paper-button:has-text("Accept all")',
-        'button:has-text("قبول الكل")',
-        'button:has-text("رفض الكل")',
+        'button:has-text("Accept all")', 'button:has-text("Reject all")',
+        'button:has-text("Accept")', 'button:has-text("Reject")',
+        'tp-yt-paper-button:has-text("Reject all")', 'tp-yt-paper-button:has-text("Accept all")',
+        'button:has-text("قبول الكل")', 'button:has-text("رفض الكل")',
         'button[aria-label="Close"]',
     ]
     for _ in range(2):
         for sel in selectors:
             try:
                 loc = page.locator(sel).first
-                if loc.is_visible(timeout=600):
+                if loc.is_visible(timeout=500):
                     loc.click()
-                    time.sleep(0.4)
+                    time.sleep(0.3)
                     break
             except Exception:
                 pass
-        try:
-            page.evaluate("""() => {
-                const sels = ['tp-yt-paper-button', 'button'];
-                const words = ['accept all', 'reject all', 'قبول الكل', 'رفض الكل', 'accept', 'reject'];
-                const root = document.querySelector('ytd-consent-bump-v2-lightbox, tp-yt-paper-dialog');
-                if (!root) return;
-                for (const el of root.querySelectorAll(sels.join(','))) {
-                    const t = (el.innerText || '').trim().toLowerCase();
-                    if (words.some(w => t.includes(w))) { el.click(); break; }
-                }
-            }""")
-        except Exception:
-            pass
 
 
 def _check_blocked_or_logged_out(page):
@@ -538,9 +402,8 @@ def _check_blocked_or_logged_out(page):
         return f"blocked_captcha:{page.url[:120]}"
     if "consent.youtube.com" in url:
         return "consent_page"
-
     try:
-        txt = (page.locator("body").inner_text(timeout=1200) or "")[:500]
+        txt = (page.locator("body").inner_text(timeout=1000) or "")[:500]
     except Exception:
         txt = ""
     if "Sign in to confirm you" in txt or "unusual traffic" in txt or "not a bot" in txt:
@@ -548,29 +411,40 @@ def _check_blocked_or_logged_out(page):
     return None
 
 
-def _is_logged_in(page) -> bool:
+def _is_logged_in_youtube(page) -> bool:
     try:
-        if page.locator(
-            '#avatar-btn, ytd-topbar-menu-button-renderer, '
-            'button[aria-label*="Account"], button[aria-label*="الحساب"], '
-            'ytd-masthead #end button#avatar-btn'
-        ).count() > 0:
+        val = page.evaluate("""() => {
+            try {
+                if (window.yt && yt.config_ && typeof yt.config_.LOGGED_IN !== 'undefined') {
+                    return !!yt.config_.LOGGED_IN;
+                }
+            } catch(e) {}
+            return null;
+        }""")
+        if val is True:
+            return True
+        if val is False:
+            return False
+    except Exception:
+        pass
+    try:
+        if page.locator('#avatar-btn, ytd-topbar-menu-button-renderer, button[aria-label*="Account"], button[aria-label*="الحساب"]').count() > 0:
             return True
     except Exception:
         pass
     return False
 
 
-def _wait_logged_in(page, timeout_s=10) -> bool:
+def _wait_logged_in(page, timeout_s=12) -> bool:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
-        if _is_logged_in(page):
+        if _is_logged_in_youtube(page):
             return True
         try:
-            page.wait_for_timeout(400)
+            page.wait_for_timeout(500)
         except Exception:
-            time.sleep(0.4)
-    return _is_logged_in(page)
+            time.sleep(0.5)
+    return _is_logged_in_youtube(page)
 
 
 def _get_header_subscribe_button(page):
@@ -595,7 +469,6 @@ def _get_header_subscribe_button(page):
                 return loc
         except Exception:
             continue
-
     try:
         handle = page.evaluate_handle("""() => {
             const roots = [
@@ -635,23 +508,10 @@ def _get_header_subscribe_state(btn):
     except Exception:
         aria = ""
     combined = f"{txt} | {aria}"
-
-    if (
-        "unsubscribe" in combined
-        or "subscribed" in combined
-        or "إلغاء الاشتراك" in combined
-        or "الغاء الاشتراك" in combined
-        or txt in ("مشترك", "تم الاشتراك", "subscribed", "unsubscribe")
-    ):
+    if "unsubscribe" in combined or "subscribed" in combined or "إلغاء الاشتراك" in combined or "الغاء الاشتراك" in combined or txt in ("مشترك", "تم الاشتراك", "subscribed", "unsubscribe"):
         return "subscribed"
-
-    if (
-        ("subscribe" in combined and "unsubscribe" not in combined)
-        or "اشتراك" in combined
-        or "اشترك" in combined
-    ):
+    if ("subscribe" in combined and "unsubscribe" not in combined) or "اشتراك" in combined or "اشترك" in combined:
         return "not_subscribed"
-
     return "unknown"
 
 
@@ -675,12 +535,17 @@ def _wait_header(page, timeout_s=18):
 def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
     from playwright.sync_api import sync_playwright
 
+    missing = missing_core_cookies(account)
+    if missing:
+        print(f"[SUB DIAG] missing_cookies={missing}", flush=True)
+        return False, 401, f"missing_core_cookies: {','.join(missing)}"
+
     with sync_playwright() as p:
         browser, context = _new_browser_context(p, account, proxy_url, block_media=True)
         try:
             page = context.new_page()
             url = f"https://www.youtube.com/channel/{channel_id}"
-            ok, err = _safe_goto(page, url, timeout=20000)
+            ok, err = _safe_goto(page, url, timeout=25000)
             if not ok:
                 print(f"[SUB DIAG] goto_fail={err} url={url}", flush=True)
                 return False, 504, err
@@ -688,14 +553,16 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
             time.sleep(random.uniform(1.0, 1.8))
             _dismiss_overlays(page)
 
-            if not _wait_logged_in(page, timeout_s=10):
-                print(f"[SUB DIAG] logged_in=False url={page.url}", flush=True)
-                return False, 401, "cookies_expired_or_invalid_reexport_needed"
-
             block = _check_blocked_or_logged_out(page)
             if block:
                 print(f"[SUB DIAG] block={block} url={page.url}", flush=True)
                 return False, 403, block
+
+            logged = _wait_logged_in(page, timeout_s=12)
+            if not logged:
+                pairs = cookie_pairs(account.get("cookie", ""))
+                print(f"[SUB DIAG] logged_in=False url={page.url} cookie_names={sorted(pairs.keys())[:15]}", flush=True)
+                return False, 401, "not_logged_in_on_youtube (re-export cookies from www.youtube.com while logged in)"
 
             btn, err = _wait_header(page, timeout_s=18)
             if err:
@@ -705,20 +572,19 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
                 except Exception:
                     pass
                 print(f"[SUB DIAG] err={err} url={page.url} title={title[:50]}", flush=True)
-                return False, 404, f"{err} | url={page.url[:70]} | title={title[:40]}"
+                return False, 404, f"{err} | title={title[:40]}"
 
             state = _get_header_subscribe_state(btn)
             print(f"[SUB DIAG] before state={state}", flush=True)
 
             if state == "subscribed":
-                ok2, err2 = _safe_goto(page, url, timeout=15000)
+                ok2, _ = _safe_goto(page, url, timeout=15000)
                 if ok2:
                     time.sleep(1.0)
                     _dismiss_overlays(page)
                     _wait_logged_in(page, timeout_s=6)
                     btn2, _ = _wait_header(page, timeout_s=10)
-                    state2 = _get_header_subscribe_state(btn2)
-                    if state2 == "subscribed":
+                    if _get_header_subscribe_state(btn2) == "subscribed":
                         _merge_context_cookies_safe(account, context, True)
                         return True, 200, "already subscribed (verified)"
                 return False, 409, "state_unknown_after_reload"
@@ -739,7 +605,6 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
                     return d ? (d.innerText || '').slice(0, 200) : '';
                 }""")
                 if dialog_text and any(w in dialog_text.lower() for w in ("verify", "captcha", "robot", "sign in", "تحقق", "روبوت")):
-                    print(f"[SUB DIAG] verify dialog: {dialog_text[:100]}", flush=True)
                     return False, 403, f"verify_dialog: {dialog_text[:100]}"
             except Exception:
                 pass
@@ -762,10 +627,8 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
             state_after = _get_header_subscribe_state(btn_after)
             _merge_context_cookies_safe(account, context, True)
             print(f"[SUB DIAG] after reload state={state_after}", flush=True)
-
             if state_after == "subscribed":
                 return True, 200, "subscribed (verified after reload)"
-
             return False, 429, f"shadow_blocked (reverted to {state_after})"
         finally:
             try:
@@ -777,79 +640,60 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
 def _browser_watch(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 35):
     from playwright.sync_api import sync_playwright
 
-    watch_seconds = max(35, int(watch_seconds or 0))
+    missing = missing_core_cookies(account)
+    if missing:
+        return False, 401, f"missing_core_cookies: {','.join(missing)}"
 
+    watch_seconds = max(35, int(watch_seconds or 0))
     with sync_playwright() as p:
         browser, context = _new_browser_context(p, account, proxy_url, block_media=False)
         try:
             page = context.new_page()
             url = f"https://www.youtube.com/watch?v={video_id}"
-            ok, err = _safe_goto(page, url, timeout=20000)
+            ok, err = _safe_goto(page, url, timeout=25000)
             if not ok:
-                print(f"[WATCH DIAG] goto_fail={err} url={url}", flush=True)
                 return False, 504, err
-
             time.sleep(random.uniform(1.2, 2.0))
             _dismiss_overlays(page)
-
-            if not _wait_logged_in(page, timeout_s=10):
-                print(f"[WATCH DIAG] logged_in=False url={page.url}", flush=True)
-                return False, 401, "cookies_expired_or_invalid_reexport_needed"
-
             block = _check_blocked_or_logged_out(page)
             if block:
-                print(f"[WATCH DIAG] block={block} url={page.url}", flush=True)
                 return False, 403, block
-
+            if not _wait_logged_in(page, timeout_s=12):
+                return False, 401, "not_logged_in_on_youtube (re-export cookies)"
             try:
                 page.locator("video").first.wait_for(timeout=12000)
             except Exception:
                 return False, 404, "video element not found"
-
             try:
                 page.evaluate("""() => {
                     const v = document.querySelector('video');
                     if (v) {
-                        v.muted = false;
-                        v.volume = 0.08;
+                        v.muted = false; v.volume = 0.08;
                         const pr = v.play();
-                        if (pr && pr.catch) {
-                            pr.catch(() => { v.muted = true; v.play().catch(()=>{}); });
-                        }
+                        if (pr && pr.catch) pr.catch(() => { v.muted = true; v.play().catch(()=>{}); });
                     }
                 }""")
             except Exception:
                 pass
-
             try:
                 page.locator('button.ytp-large-play-button').first.click(timeout=1500)
             except Exception:
                 pass
-
             started_at = time.time()
             max_time = 0
-            last_log = 0
-
             while time.time() - started_at < watch_seconds:
                 try:
                     st = page.evaluate("""() => {
                         const v = document.querySelector('video');
-                        if (!v) return {t:0, paused:true, ended:false};
-                        if (v.paused) { v.play().catch(()=>{}); }
-                        return {t: v.currentTime || 0, paused: v.paused, ended: v.ended};
+                        if (!v) return {t:0, paused:true};
+                        if (v.paused) v.play().catch(()=>{});
+                        return {t: v.currentTime || 0, paused: v.paused};
                     }""")
-                    t = float(st.get("t", 0) or 0)
-                    max_time = max(max_time, t)
-                    if max_time - last_log >= 10:
-                        last_log = max_time
-                        print(f"[WATCH DIAG] progress={max_time:.1f}s", flush=True)
+                    max_time = max(max_time, float(st.get("t", 0) or 0))
                 except Exception:
                     pass
                 time.sleep(1.5)
-
             _merge_context_cookies_safe(account, context, True)
-            print(f"[WATCH DIAG] done max_time={max_time:.1f}s", flush=True)
-
             if max_time >= 5:
                 return True, 200, f"watched {int(max_time)}s (logged-in browser)"
             return False, 200, f"video did not advance (max={max_time:.1f}s)"
@@ -864,7 +708,6 @@ def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_secon
     try:
         return _browser_watch(account, video_id, proxy_url, watch_seconds)
     except Exception as e:
-        print(f"[WATCH ERR] {e}", flush=True)
         return False, 500, f"browser_error: {e}"
 
 
@@ -872,5 +715,4 @@ def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
     try:
         return _browser_subscribe(account, channel_id, proxy_url)
     except Exception as e:
-        print(f"[SUB ERR] {e}", flush=True)
         return False, 500, f"browser_error: {e}"
