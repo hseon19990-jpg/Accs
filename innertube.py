@@ -245,13 +245,7 @@ def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
     body = {
         "context": _context_web(visitor),
         "channelIds": [channel_id],
-        "snippet": {
-            "resourceId": {
-                "kind": "youtube#channel",
-                "channelId": channel_id,
-            },
-            "subscriptionStatus": "public",
-        },
+        "params": "EgIIAhgA",
     }
     if po_token:
         body["serviceIntegrityDimensions"] = {"poToken": po_token}
