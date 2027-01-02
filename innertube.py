@@ -279,7 +279,6 @@ def _cookie_string_to_playwright(cookie_str: str):
         if not name:
             continue
 
-        # إجبار واجهة يوتيوب على الإنجليزية
         if name == "PREF":
             value = "hl=en&gl=US&f6=40000000"
             has_pref = True
@@ -322,6 +321,55 @@ def _cookie_string_to_playwright(cookie_str: str):
         cookies.append({**pref_cookie, "domain": ".google.com"})
 
     return cookies
+
+
+def _merge_context_cookies(account: dict, context):
+    try:
+        old_cookie = account.get("cookie", "")
+        old_fp = extract_sapisid(old_cookie)
+        pairs = {}
+        for part in old_cookie.split(";"):
+            k, sep, v = part.strip().partition("=")
+            if sep and k.strip():
+                pairs[k.strip()] = v.strip()
+
+        for c in context.cookies():
+            name = c.get("name", "").strip()
+            value = c.get("value", "")
+            if not name:
+                continue
+            domain = c.get("domain", "")
+            if "youtube.com" in domain or "google.com" in domain:
+                pairs[name] = value
+
+        ordered = []
+        for k in AUTH_COOKIE_NAMES:
+            if k in pairs:
+                ordered.append(f"{k}={pairs[k]}")
+        for k, v in pairs.items():
+            if k not in AUTH_COOKIE_NAMES:
+                ordered.append(f"{k}={v}")
+
+        new_cookie = "; ".join(ordered)
+        extract_sapisid(new_cookie)
+        account["cookie"] = new_cookie
+
+        try:
+            import store
+            accs = store.load_accounts()
+            for a in accs:
+                try:
+                    if extract_sapisid(a.get("cookie", "")) == old_fp:
+                        a["cookie"] = new_cookie
+                        a["user_agent"] = account.get("user_agent") or a.get("user_agent")
+                        break
+                except Exception:
+                    continue
+            store.save_accounts(accs)
+        except Exception:
+            pass
+    except Exception:
+        pass
 
 
 def _build_playwright_proxy(proxy_url: str):
@@ -388,92 +436,65 @@ def _dismiss_overlays(page):
             loc = page.locator(sel).first
             if loc.is_visible(timeout=1200):
                 loc.click()
-                time.sleep(0.6)
+                time.sleep(0.5)
         except Exception:
             pass
 
 
-def _check_blocked_or_logged_out(page, account):
-    url = page.url or ""
-    low_url = url.lower()
-
-    if "accounts.google.com" in low_url or "servicelogin" in low_url:
+def _check_blocked_or_logged_out(page):
+    url = (page.url or "").lower()
+    if "accounts.google.com" in url or "servicelogin" in url:
         return "logged_out_or_redirect_accounts"
-    if "google.com/sorry" in low_url or "captcha" in low_url:
-        return f"blocked_captcha:{url[:120]}"
-    if "consent.youtube.com" in low_url:
+    if "google.com/sorry" in url or "captcha" in url:
+        return f"blocked_captcha:{page.url[:120]}"
+    if "consent.youtube.com" in url:
         return "consent_page"
 
     try:
         txt = (page.locator("body").inner_text(timeout=2000) or "")[:600]
     except Exception:
         txt = ""
-
     if "Sign in to confirm you" in txt or "unusual traffic" in txt or "not a bot" in txt:
         return f"blocked_captcha_text:{txt[:100]}"
-
-    # هل نحن مسجلين دخول؟ إذا ماكو أفاتار ولا زر Sign in موجود؟
-    try:
-        if page.locator('a[href*="ServiceLogin"], a[href*="accounts.google.com/ServiceLogin"]').count() > 0:
-            # إذا شفنا رابط تسجيل الدخول بالهيدر معناها مو مسجل
-            if page.locator('#avatar-btn, button[aria-label*="Account"], ytd-topbar-menu-button-renderer').count() == 0:
-                return "logged_out_ui"
-    except Exception:
-        pass
-
     return None
 
 
-def _wait_subscribe_ready(page, timeout_s=12):
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        try:
-            if page.locator('yt-subscribe-button-view-model, ytd-subscribe-button-renderer, #subscribe-button').count() > 0:
-                return True
-        except Exception:
-            pass
-        time.sleep(0.6)
-    return False
-
-
-def _get_subscribe_state(page):
-    """
-    يرجع:
-    - "subscribed" إذا الحساب مشترك مسبقاً
-    - "not_subscribed" إذا زر الاشتراك موجود جاهز
-    - "unknown"
-    """
-    texts_subscribed = [
-        "Subscribed", "Unsubscribe", "مشترك", "تم الاشتراك", "إلغاء الاشتراك"
+def _get_header_subscribe_button(page):
+    selectors = [
+        "#page-header yt-subscribe-button-view-model button",
+        "ytd-c4-tabbed-header-renderer yt-subscribe-button-view-model button",
+        "ytd-channel-header-renderer yt-subscribe-button-view-model button",
+        "#channel-header yt-subscribe-button-view-model button",
+        "#subscribe-button button",
+        "yt-subscribe-button-view-model button",
     ]
-    for t in texts_subscribed:
+    for sel in selectors:
         try:
-            if page.locator(f'button:has-text("{t}")').count() > 0:
-                return "subscribed"
+            loc = page.locator(sel).first
+            if loc.count() > 0:
+                return loc
         except Exception:
-            pass
+            continue
+    return None
+
+
+def _get_header_subscribe_state(btn):
+    if btn is None:
+        return "unknown"
     try:
-        if page.locator('button[aria-label*="Unsubscribe"], button[aria-label*="إلغاء الاشتراك"]').count() > 0:
-            return "subscribed"
+        txt = (btn.inner_text(timeout=2000) or "").strip().lower()
     except Exception:
-        pass
+        txt = ""
+    try:
+        aria = (btn.get_attribute("aria-label", "") or "").strip().lower()
+    except Exception:
+        aria = ""
+    combined = f"{txt} {aria}"
 
-    selectors_btn = [
-        'yt-subscribe-button-view-model button',
-        'ytd-subscribe-button-renderer button',
-        '#subscribe-button button',
-        'button[aria-label*="Subscribe"]',
-        'button[aria-label*="اشتراك"]',
-        'button:has-text("Subscribe")',
-        'button:has-text("الاشتراك")',
-        'button:has-text("اشترك")',
-    ]
-    for sel in selectors_btn:
-        try:
-            if page.locator(sel).count() > 0:
-                return "not_subscribed"
-        except Exception:
-            pass
+    if any(w in combined for w in ("unsubscribe", "subscribed", "مشترك", "إلغاء الاشتراك", "الغاء الاشتراك")):
+        return "subscribed"
+    if any(w in combined for w in ("subscribe", "اشتراك", "اشترك")):
+        return "not_subscribed"
     return "unknown"
 
 
@@ -484,15 +505,17 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
         browser, context = _new_browser_context(p, account, proxy_url)
         try:
             page = context.new_page()
-            url = f"https://www.youtube.com/channel/{channel_id}"
-            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            page.goto(
+                f"https://www.youtube.com/channel/{channel_id}",
+                wait_until="domcontentloaded",
+                timeout=30000,
+            )
             time.sleep(random.uniform(2.0, 3.0))
-
             _dismiss_overlays(page)
 
-            block = _check_blocked_or_logged_out(page, account)
+            block = _check_blocked_or_logged_out(page)
             if block:
-                print(f"[SUB DIAG] account={account.get('authuser')} block={block} url={page.url}", flush=True)
+                print(f"[SUB DIAG] block={block} url={page.url}", flush=True)
                 return False, 401, block
 
             try:
@@ -501,74 +524,62 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
             except Exception:
                 pass
 
-            _wait_subscribe_ready(page, timeout_s=12)
-            _dismiss_overlays(page)
+            btn = None
+            for _ in range(20):
+                btn = _get_header_subscribe_button(page)
+                if btn is not None:
+                    break
+                time.sleep(0.5)
 
-            state = _get_subscribe_state(page)
-            print(f"[SUB DIAG] account={account.get('authuser')} state={state} url={page.url}", flush=True)
+            if btn is None:
+                return False, 404, "header subscribe button not found"
+
+            state = _get_header_subscribe_state(btn)
+            print(f"[SUB DIAG] before state={state} url={page.url}", flush=True)
 
             if state == "subscribed":
-                return True, 200, "already subscribed"
+                _merge_context_cookies(account, context)
+                return True, 200, "already subscribed (header)"
 
-            if state == "unknown":
-                # نجرب نلف حول الصفحة أو ننتظر زيادة
-                try:
-                    page.evaluate("window.scrollTo(0, 0)")
-                    time.sleep(1.5)
-                except Exception:
-                    pass
-                state = _get_subscribe_state(page)
-                if state == "subscribed":
-                    return True, 200, "already subscribed"
+            resp = None
+            try:
+                with page.expect_response(
+                    lambda r: "subscription/subscribe" in r.url,
+                    timeout=10000,
+                ) as resp_info:
+                    btn.click()
+                resp = resp_info.value
+            except Exception:
+                time.sleep(2.5)
+                btn2 = _get_header_subscribe_button(page)
+                state2 = _get_header_subscribe_state(btn2)
+                _merge_context_cookies(account, context)
+                if state2 == "subscribed":
+                    return True, 200, "subscribed (UI confirmed, no response captured)"
+                return False, 403, f"no subscribe request sent (state={state2})"
 
-            clicked = False
-            selectors = [
-                'yt-subscribe-button-view-model button',
-                'ytd-subscribe-button-renderer button',
-                '#subscribe-button button',
-                'button[aria-label*="Subscribe"]',
-                'button[aria-label*="اشتراك"]',
-                'button:has-text("Subscribe")',
-                'button:has-text("الاشتراك")',
-                'button:has-text("اشترك")',
-            ]
-            for sel in selectors:
-                try:
-                    loc = page.locator(sel).first
-                    if loc.is_visible(timeout=2000):
-                        loc.click()
-                        clicked = True
-                        break
-                except Exception:
-                    pass
+            status = resp.status
+            body_text = ""
+            err = None
+            try:
+                body_text = resp.text()[:300]
+                data = resp.json()
+                if isinstance(data, dict) and data.get("error"):
+                    err = data.get("error")
+                if "SUBSCRIPTION_FORBIDDEN" in body_text or "PRECONDITION" in body_text:
+                    err = err or "SUBSCRIPTION_FORBIDDEN"
+            except Exception:
+                pass
 
-            if not clicked:
-                try:
-                    clicked = page.evaluate("""() => {
-                        const c = document.querySelector('yt-subscribe-button-view-model button, ytd-subscribe-button-renderer button, #subscribe-button button');
-                        if (c) { c.click(); return true; }
-                        return false;
-                    }""")
-                except Exception:
-                    clicked = False
+            time.sleep(random.uniform(2.0, 3.0))
+            _merge_context_cookies(account, context)
 
-            if not clicked:
-                title = ""
-                try:
-                    title = page.title()
-                except Exception:
-                    pass
-                print(f"[SUB DIAG] not_found title={title} url={page.url}", flush=True)
-                return False, 404, f"subscribe button not found | title={title[:40]} | url={page.url[:80]}"
+            print(f"[SUB DIAG] resp status={status} err={err} body={body_text[:120]}", flush=True)
 
-            time.sleep(random.uniform(2.5, 4.0))
+            if status == 200 and not err:
+                return True, 200, "subscribed via browser (HTTP 200 verified)"
 
-            # تحقق بعد الضغط
-            state_after = _get_subscribe_state(page)
-            print(f"[SUB DIAG] after_click state={state_after}", flush=True)
-            if state_after == "subscribed":
-                return True, 200, "subscribed via browser"
-            return False, 400, f"clicked but state={state_after}"
+            return False, status, f"subscribe rejected: err={err or body_text[:120]}"
         finally:
             try:
                 browser.close()
@@ -593,9 +604,9 @@ def _browser_watch(account: dict, video_id: str, proxy_url: str = None, watch_se
             time.sleep(random.uniform(2.0, 3.0))
             _dismiss_overlays(page)
 
-            block = _check_blocked_or_logged_out(page, account)
+            block = _check_blocked_or_logged_out(page)
             if block:
-                print(f"[WATCH DIAG] account={account.get('authuser')} block={block} url={page.url}", flush=True)
+                print(f"[WATCH DIAG] block={block} url={page.url}", flush=True)
                 return False, 401, block
 
             try:
@@ -603,7 +614,6 @@ def _browser_watch(account: dict, video_id: str, proxy_url: str = None, watch_se
             except Exception:
                 return False, 404, "video element not found"
 
-            # تشغيل الفيديو مع صوت منخفض ثم كتم إذا فشل
             try:
                 page.evaluate("""() => {
                     const v = document.querySelector('video');
@@ -645,7 +655,9 @@ def _browser_watch(account: dict, video_id: str, proxy_url: str = None, watch_se
                     pass
                 time.sleep(1.5)
 
+            _merge_context_cookies(account, context)
             print(f"[WATCH DIAG] done max_time={max_time:.1f}s", flush=True)
+
             if max_time >= 5:
                 return True, 200, f"watched {int(max_time)}s (logged-in browser)"
             return False, 200, f"video did not advance (max={max_time:.1f}s)"
@@ -657,7 +669,6 @@ def _browser_watch(account: dict, video_id: str, proxy_url: str = None, watch_se
 
 
 def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 35):
-    # بدون رجوع وهمي لطلب API
     try:
         return _browser_watch(account, video_id, proxy_url, watch_seconds)
     except Exception as e:
@@ -666,7 +677,6 @@ def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_secon
 
 
 def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
-    # بدون رجوع وهمي لطلب API
     try:
         return _browser_subscribe(account, channel_id, proxy_url)
     except Exception as e:
