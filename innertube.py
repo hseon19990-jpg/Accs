@@ -129,6 +129,50 @@ def _headers(account, origin, referer, extra=None, client_name="1", client_versi
     return headers
 
 
+def get_latest_video_id(channel_id: str, account: dict = None, proxy_url: str = None) -> str:
+    """يتحقق إذا القناة فيها فيديوهات على الأقل (InnerTube + RSS)."""
+    proxies = _proxies(proxy_url)
+    visitor = extract_visitor_data(account["cookie"]) if account else ""
+
+    try:
+        headers = {"User-Agent": DEFAULT_UA, "Content-Type": "application/json", "Cookie": CONSENT_COOKIE}
+        if account:
+            headers = _headers(account, "https://www.youtube.com", f"https://www.youtube.com/channel/{channel_id}", {"Content-Type": "application/json"})
+        r = requests.post(
+            "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            json={
+                "context": _context_web(visitor),
+                "browseId": channel_id,
+                "params": "EgZ2aWRlb3PyBgQKAjoA",
+            },
+            headers=headers,
+            proxies=proxies,
+            timeout=15,
+        )
+        if r.status_code == 200:
+            m = re.search(r'"videoId":"([A-Za-z0-9_-]{11})"', r.text)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+
+    try:
+        r = requests.get(
+            f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}",
+            headers={"User-Agent": DEFAULT_UA, "Cookie": CONSENT_COOKIE},
+            proxies=proxies,
+            timeout=15,
+        )
+        if r.status_code == 200:
+            m = re.search(r"<yt:videoId>([A-Za-z0-9_-]{11})</yt:videoId>", r.text)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+
+    return ""
+
+
 def _resolve_once(url: str, query: str, proxy_url: str = None):
     proxies = _proxies(proxy_url)
     m_direct = re.search(r"/channel/(UC[a-zA-Z0-9_-]{22})", url)
@@ -511,6 +555,18 @@ def _wait_header(page, timeout_s=20):
 def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
     from playwright.sync_api import sync_playwright
 
+    # ✅ فحص مسبق: إذا القناة فارغة (بلا فيديوهات) نرفضها بدون فتح متصفح
+    # هذا يمنع تعليق المتصفح وخربطة حالة Playwright لكل العمليات اللاحقة
+    try:
+        latest = get_latest_video_id(channel_id, account, proxy_url)
+    except Exception as e:
+        print(f"[SUB DIAG] precheck_error={e}", flush=True)
+        latest = ""
+
+    if not latest:
+        print(f"[SUB DIAG] empty_channel_skipped id={channel_id}", flush=True)
+        return False, 400, "empty_channel_no_videos (skipped to protect state)"
+
     with sync_playwright() as p:
         browser, context = _new_browser_context(p, account, proxy_url, block_media=True)
         try:
@@ -529,7 +585,6 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
                 print(f"[SUB DIAG] block={block} url={page.url}", flush=True)
                 return False, 403, block
 
-            # ننتظر الزر (هذا هو الفحص الحقيقي) - بدون بوابة login صارمة
             btn, err = _wait_header(page, timeout_s=22)
             if err:
                 logged = _is_logged_in_youtube(page)
@@ -538,8 +593,7 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
                     title = page.title()
                 except Exception:
                     pass
-                pairs = cookie_pairs(account.get("cookie", ""))
-                print(f"[SUB DIAG] btn_err={err} logged={logged} url={page.url} title={title[:40]} cookies={sorted(pairs.keys())[:20]}", flush=True)
+                print(f"[SUB DIAG] btn_err={err} logged={logged} url={page.url} title={title[:40]}", flush=True)
                 if not logged:
                     return False, 401, f"not_logged_in | url={page.url[:60]}"
                 return False, 404, f"{err} | title={title[:40]}"
