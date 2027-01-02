@@ -392,7 +392,7 @@ def _new_browser_context(p, account, proxy_url):
 
     launch_kwargs = {
         "headless": True,
-        "timeout": 30000,
+        "timeout": 25000,
         "args": [
             "--no-sandbox",
             "--disable-setuid-sandbox",
@@ -434,9 +434,9 @@ def _dismiss_overlays(page):
     for sel in selectors:
         try:
             loc = page.locator(sel).first
-            if loc.is_visible(timeout=1200):
+            if loc.is_visible(timeout=800):
                 loc.click()
-                time.sleep(0.5)
+                time.sleep(0.4)
         except Exception:
             pass
 
@@ -451,7 +451,7 @@ def _check_blocked_or_logged_out(page):
         return "consent_page"
 
     try:
-        txt = (page.locator("body").inner_text(timeout=2000) or "")[:600]
+        txt = (page.locator("body").inner_text(timeout=1500) or "")[:600]
     except Exception:
         txt = ""
     if "Sign in to confirm you" in txt or "unusual traffic" in txt or "not a bot" in txt:
@@ -482,19 +482,31 @@ def _get_header_subscribe_state(btn):
     if btn is None:
         return "unknown"
     try:
-        txt = (btn.inner_text(timeout=2000) or "").strip().lower()
+        txt = (btn.inner_text(timeout=1500) or "").strip().lower()
     except Exception:
         txt = ""
     try:
         aria = (btn.get_attribute("aria-label", "") or "").strip().lower()
     except Exception:
         aria = ""
-    combined = f"{txt} {aria}"
+    combined = f"{txt} | {aria}"
 
-    if any(w in combined for w in ("unsubscribe", "subscribed", "مشترك", "إلغاء الاشتراك", "الغاء الاشتراك")):
+    if (
+        "unsubscribe" in combined
+        or "subscribed" in combined
+        or "إلغاء الاشتراك" in combined
+        or "الغاء الاشتراك" in combined
+        or txt in ("مشترك", "تم الاشتراك", "subscribed", "unsubscribe")
+    ):
         return "subscribed"
-    if any(w in combined for w in ("subscribe", "اشتراك", "اشترك")):
+
+    if (
+        ("subscribe" in combined and "unsubscribe" not in combined)
+        or "اشتراك" in combined
+        or "اشترك" in combined
+    ):
         return "not_subscribed"
+
     return "unknown"
 
 
@@ -505,12 +517,9 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
         browser, context = _new_browser_context(p, account, proxy_url)
         try:
             page = context.new_page()
-            page.goto(
-                f"https://www.youtube.com/channel/{channel_id}",
-                wait_until="domcontentloaded",
-                timeout=30000,
-            )
-            time.sleep(random.uniform(2.0, 3.0))
+            url = f"https://www.youtube.com/channel/{channel_id}"
+            page.goto(url, wait_until="domcontentloaded", timeout=25000)
+            time.sleep(random.uniform(1.5, 2.5))
             _dismiss_overlays(page)
 
             block = _check_blocked_or_logged_out(page)
@@ -518,14 +527,8 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
                 print(f"[SUB DIAG] block={block} url={page.url}", flush=True)
                 return False, 401, block
 
-            try:
-                page.mouse.wheel(0, random.randint(250, 500))
-                time.sleep(0.8)
-            except Exception:
-                pass
-
             btn = None
-            for _ in range(20):
+            for _ in range(15):
                 btn = _get_header_subscribe_button(page)
                 if btn is not None:
                     break
@@ -538,48 +541,63 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
             print(f"[SUB DIAG] before state={state} url={page.url}", flush=True)
 
             if state == "subscribed":
-                _merge_context_cookies(account, context)
-                return True, 200, "already subscribed (header)"
+                # تأكيد بـ reload إنه مشترك فعلاً من السيرفر
+                page.reload(wait_until="domcontentloaded", timeout=20000)
+                time.sleep(1.5)
+                _dismiss_overlays(page)
+                btn = _get_header_subscribe_button(page)
+                state = _get_header_subscribe_state(btn)
+                if state == "subscribed":
+                    _merge_context_cookies(account, context)
+                    return True, 200, "already subscribed (verified)"
+                print(f"[SUB DIAG] optimistic state reverted to {state}", flush=True)
 
-            resp = None
             try:
-                with page.expect_response(
-                    lambda r: "subscription/subscribe" in r.url,
-                    timeout=10000,
-                ) as resp_info:
-                    btn.click()
-                resp = resp_info.value
-            except Exception:
-                time.sleep(2.5)
-                btn2 = _get_header_subscribe_button(page)
-                state2 = _get_header_subscribe_state(btn2)
-                _merge_context_cookies(account, context)
-                if state2 == "subscribed":
-                    return True, 200, "subscribed (UI confirmed, no response captured)"
-                return False, 403, f"no subscribe request sent (state={state2})"
+                btn = _get_header_subscribe_button(page)
+                if btn is not None:
+                    btn.click(timeout=3000)
+            except Exception as e:
+                return False, 500, f"click failed: {e}"
 
-            status = resp.status
-            body_text = ""
-            err = None
+            time.sleep(random.uniform(2.0, 3.0))
+            _dismiss_overlays(page)
+
+            # كشف نافذة تحقق/كابتشا
             try:
-                body_text = resp.text()[:300]
-                data = resp.json()
-                if isinstance(data, dict) and data.get("error"):
-                    err = data.get("error")
-                if "SUBSCRIPTION_FORBIDDEN" in body_text or "PRECONDITION" in body_text:
-                    err = err or "SUBSCRIPTION_FORBIDDEN"
+                dialog_text = page.evaluate("""() => {
+                    const d = document.querySelector('tp-yt-paper-dialog, yt-confirm-dialog-renderer, ytd-consent-bump-v2-lightbox');
+                    return d ? (d.innerText || '').slice(0, 200) : '';
+                }""")
+                if dialog_text and any(w in dialog_text.lower() for w in ("verify", "captcha", "robot", "sign in", "تحقق", "روبوت")):
+                    print(f"[SUB DIAG] verify dialog: {dialog_text[:120]}", flush=True)
+                    return False, 403, f"verify_dialog: {dialog_text[:120]}"
             except Exception:
                 pass
 
-            time.sleep(random.uniform(2.0, 3.0))
+            # أهم خطوة: Reload للتأكد من الحالة الحقيقية من السيرفر
+            page.reload(wait_until="domcontentloaded", timeout=20000)
+            time.sleep(random.uniform(1.5, 2.5))
+            _dismiss_overlays(page)
+
+            block = _check_blocked_or_logged_out(page)
+            if block:
+                return False, 401, block
+
+            btn_after = None
+            for _ in range(10):
+                btn_after = _get_header_subscribe_button(page)
+                if btn_after is not None:
+                    break
+                time.sleep(0.5)
+
+            state_after = _get_header_subscribe_state(btn_after)
             _merge_context_cookies(account, context)
+            print(f"[SUB DIAG] after reload state={state_after}", flush=True)
 
-            print(f"[SUB DIAG] resp status={status} err={err} body={body_text[:120]}", flush=True)
+            if state_after == "subscribed":
+                return True, 200, "subscribed (verified after reload)"
 
-            if status == 200 and not err:
-                return True, 200, "subscribed via browser (HTTP 200 verified)"
-
-            return False, status, f"subscribe rejected: err={err or body_text[:120]}"
+            return False, 429, f"shadow_blocked (reverted to {state_after} after reload)"
         finally:
             try:
                 browser.close()
