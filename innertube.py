@@ -257,6 +257,229 @@ def like_video(account: dict, video_id: str, proxy_url: str = None):
     return r.status_code == 200, r.status_code, r.text[:250]
 
 
+def _cookie_string_to_playwright(cookie_str: str):
+    cookies = []
+    for part in cookie_str.split(";"):
+        part = part.strip()
+        if not part or "=" not in part:
+            continue
+        name, value = part.split("=", 1)
+        name = name.strip()
+        value = value.strip()
+        if not name:
+            continue
+
+        is_secure_prefix = name.startswith("__Secure-") or name.startswith("__Host-")
+        is_google_auth = name.startswith("__Secure-") and ("PSID" in name or "PAPISID" in name or "PSIDCC" in name or "PSIDTS" in name)
+
+        domain = ".google.com" if is_google_auth else ".youtube.com"
+        cookie = {
+            "name": name,
+            "value": value,
+            "domain": domain,
+            "path": "/",
+            "secure": True if is_secure_prefix else True,
+            "httpOnly": True if name in ("SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO") else False,
+            "sameSite": "None" if is_secure_prefix else "Lax",
+        }
+        cookies.append(cookie)
+
+        if domain == ".google.com" and not name.startswith("__Host-"):
+            cookies.append({**cookie, "domain": ".youtube.com"})
+    return cookies
+
+
+def _build_playwright_proxy(proxy_url: str):
+    if not proxy_url:
+        return None
+    p = urlparse(proxy_url)
+    scheme = p.scheme or "http"
+    server = f"{scheme}://{p.hostname}:{p.port}"
+    proxy = {"server": server}
+    if p.username:
+        proxy["username"] = unquote(p.username)
+    if p.password:
+        proxy["password"] = unquote(p.password)
+    return proxy
+
+
+def _new_browser_context(p, account, proxy_url):
+    ua = account.get("user_agent") or DEFAULT_UA
+    pw_proxy = _build_playwright_proxy(proxy_url)
+
+    launch_kwargs = {
+        "headless": True,
+        "args": [
+            "--no-sandbox",
+            "--disable-setuid-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--disable-blink-features=AutomationControlled",
+            "--autoplay-policy=no-user-gesture-required",
+            "--mute-audio",
+            "--window-size=1366,768",
+        ],
+    }
+    if pw_proxy:
+        launch_kwargs["proxy"] = pw_proxy
+
+    browser = p.chromium.launch(**launch_kwargs)
+    context = browser.new_context(
+        user_agent=ua,
+        viewport={"width": 1366, "height": 768},
+        locale="en-US",
+        timezone_id="UTC",
+    )
+    context.add_init_script(
+        "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
+    )
+    context.add_cookies(_cookie_string_to_playwright(account["cookie"]))
+    return browser, context
+
+
+def _accept_cookies_if_any(page):
+    for sel in (
+        'button:has-text("Accept all")',
+        'button:has-text("Reject all")',
+        'button:has-text("Accept")',
+        'button:has-text("قبول الكل")',
+        'button:has-text("رفض الكل")',
+    ):
+        try:
+            btn = page.locator(sel).first
+            if btn.is_visible(timeout=1200):
+                btn.click()
+                time.sleep(0.8)
+                break
+        except Exception:
+            pass
+
+
+def _is_logged_out(page) -> bool:
+    try:
+        if "accounts.google.com" in page.url:
+            return True
+        if page.locator('a[href*="ServiceLogin"]').count() > 0 and page.locator('#avatar-btn').count() == 0:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser, context = _new_browser_context(p, account, proxy_url)
+        page = context.new_page()
+        page.goto(f"https://www.youtube.com/channel/{channel_id}", wait_until="domcontentloaded", timeout=45000)
+        time.sleep(random.uniform(2.0, 3.5))
+        _accept_cookies_if_any(page)
+
+        if _is_logged_out(page):
+            browser.close()
+            return False, 401, "cookies invalid or proxy/ip mismatch (logged out)"
+
+        try:
+            page.mouse.wheel(0, random.randint(250, 600))
+            time.sleep(1.0)
+        except Exception:
+            pass
+
+        already_texts = ["Subscribed", "مشترك", "تم الاشتراك", "إلغاء الاشتراك"]
+        for txt in already_texts:
+            try:
+                if page.locator(f'button:has-text("{txt}")').count() > 0:
+                    browser.close()
+                    return True, 200, "already subscribed"
+            except Exception:
+                pass
+
+        clicked = False
+        selectors = [
+            'yt-subscribe-button-view-model button',
+            'ytd-subscribe-button-renderer button',
+            '#subscribe-button button',
+            'button[aria-label*="Subscribe"]',
+            'button[aria-label*="اشتراك"]',
+            'button:has-text("Subscribe")',
+            'button:has-text("الاشتراك")',
+            'button:has-text("اشترك")',
+            'tp-yt-paper-button:has-text("Subscribe")',
+        ]
+        for sel in selectors:
+            try:
+                loc = page.locator(sel).first
+                if loc.is_visible(timeout=3000):
+                    loc.click()
+                    clicked = True
+                    break
+            except Exception:
+                pass
+
+        time.sleep(random.uniform(2.5, 4.0))
+        browser.close()
+
+        if clicked:
+            return True, 200, "subscribed via browser"
+        return False, 404, "subscribe button not found"
+
+
+def _browser_watch(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 20):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser, context = _new_browser_context(p, account, proxy_url)
+        page = context.new_page()
+        page.goto(f"https://www.youtube.com/watch?v={video_id}", wait_until="domcontentloaded", timeout=45000)
+        time.sleep(random.uniform(2.0, 3.5))
+        _accept_cookies_if_any(page)
+
+        if _is_logged_out(page):
+            browser.close()
+            return False, 401, "cookies invalid or proxy/ip mismatch (logged out)"
+
+        # تشغيل الفيديو إن كان متوقف
+        try:
+            page.locator("video").first.wait_for(timeout=15000)
+        except Exception:
+            pass
+
+        try:
+            page.evaluate("""() => {
+                const v = document.querySelector('video');
+                if (v) { v.muted = true; v.play().catch(()=>{}); }
+            }""")
+        except Exception:
+            pass
+
+        try:
+            page.locator('button.ytp-large-play-button').first.click(timeout=3000)
+        except Exception:
+            pass
+
+        time.sleep(random.uniform(1.0, 2.0))
+        try:
+            page.mouse.wheel(0, random.randint(200, 500))
+        except Exception:
+            pass
+
+        played = 0
+        end_time = time.time() + watch_seconds
+        while time.time() < end_time:
+            try:
+                t = page.evaluate("() => { const v=document.querySelector('video'); return v ? v.currentTime : 0; }")
+                played = max(played, int(t or 0))
+            except Exception:
+                pass
+            time.sleep(1.5)
+
+        browser.close()
+        if played > 0:
+            return True, 200, f"watched {played}s"
+        return False, 200, "video did not start playing"
+
+
 def _tracking_url(pt: dict, key: str):
     v = pt.get(key)
     if isinstance(v, dict):
@@ -266,7 +489,15 @@ def _tracking_url(pt: dict, key: str):
     return None
 
 
-def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 10):
+def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 20):
+    try:
+        ok, status, preview = _browser_watch(account, video_id, proxy_url, watch_seconds)
+        if ok:
+            return True, status, preview
+        browser_err = preview
+    except Exception as e:
+        browser_err = str(e)
+
     visitor = extract_visitor_data(account["cookie"])
     po_token = get_po_token(visitor_data=visitor, video_id=video_id)
 
@@ -291,191 +522,10 @@ def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_secon
         proxies=_proxies(proxy_url),
         timeout=20,
     )
-    if r.status_code != 200:
-        return False, r.status_code, r.text[:250]
-
-    try:
-        data = r.json()
-    except Exception:
-        return True, 200, "player OK"
-
-    pt = data.get("playbackTracking", {}) or {}
-    playback_url = _tracking_url(pt, "videostatsPlaybackUrl")
-    watchtime_url = _tracking_url(pt, "videostatsWatchtimeUrl")
-    if not playback_url:
-        return True, 200, "no playbackTracking"
-
-    get_headers = _headers(
-        account,
-        "https://www.youtube.com",
-        f"https://www.youtube.com/watch?v={video_id}",
-    )
-    try:
-        requests.get(playback_url, headers=get_headers, proxies=_proxies(proxy_url), timeout=20)
-        time.sleep(max(1, int(watch_seconds)))
-        if watchtime_url:
-            requests.get(watchtime_url, headers=get_headers, proxies=_proxies(proxy_url), timeout=20)
-    except Exception as e:
-        return False, 500, str(e)
-    return True, 200, "watch ping sent"
-
-
-def _cookie_string_to_playwright(cookie_str: str):
-    cookies = []
-    for part in cookie_str.split(";"):
-        part = part.strip()
-        if not part or "=" not in part:
-            continue
-        name, value = part.split("=", 1)
-        name = name.strip()
-        value = value.strip()
-        if not name:
-            continue
-        for domain in (".youtube.com", ".google.com"):
-            cookies.append({
-                "name": name,
-                "value": value,
-                "domain": domain,
-                "path": "/",
-                "secure": True,
-                "httpOnly": False,
-                "sameSite": "Lax",
-            })
-    return cookies
-
-
-def _build_playwright_proxy(proxy_url: str):
-    if not proxy_url:
-        return None
-    p = urlparse(proxy_url)
-    scheme = p.scheme or "http"
-    server = f"{scheme}://{p.hostname}:{p.port}"
-    proxy = {"server": server}
-    if p.username:
-        proxy["username"] = unquote(p.username)
-    if p.password:
-        proxy["password"] = unquote(p.password)
-    return proxy
-
-
-def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
-    from playwright.sync_api import sync_playwright
-
-    ua = account.get("user_agent") or DEFAULT_UA
-    cookie_str = account["cookie"]
-    pw_cookies = _cookie_string_to_playwright(cookie_str)
-    pw_proxy = _build_playwright_proxy(proxy_url)
-
-    with sync_playwright() as p:
-        launch_args = [
-            "--no-sandbox",
-            "--disable-setuid-sandbox",
-            "--disable-dev-shm-usage",
-            "--disable-gpu",
-            "--disable-blink-features=AutomationControlled",
-            "--window-size=1366,768",
-        ]
-
-        launch_kwargs = {
-            "headless": True,
-            "args": launch_args,
-        }
-
-        if os.path.exists("/usr/bin/chromium"):
-            launch_kwargs["executable_path"] = "/usr/bin/chromium"
-
-        if pw_proxy:
-            launch_kwargs["proxy"] = pw_proxy
-
-        browser = p.chromium.launch(**launch_kwargs)
-
-        context = browser.new_context(
-            user_agent=ua,
-            viewport={"width": 1366, "height": 768},
-            locale="en-US",
-            timezone_id="UTC",
-        )
-
-        context.add_init_script(
-            "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
-        )
-        context.add_cookies(pw_cookies)
-
-        page = context.new_page()
-        url = f"https://www.youtube.com/channel/{channel_id}"
-
-        page.goto(url, wait_until="domcontentloaded", timeout=45000)
-        time.sleep(random.uniform(2.0, 4.0))
-
-        for sel in (
-            'button:has-text("Accept all")',
-            'button:has-text("Reject all")',
-            'button:has-text("Accept")',
-            'button:has-text("قبول الكل")',
-        ):
-            try:
-                btn = page.locator(sel).first
-                if btn.is_visible(timeout=1500):
-                    btn.click()
-                    time.sleep(1.0)
-                    break
-            except Exception:
-                pass
-
-        try:
-            page.mouse.wheel(0, random.randint(300, 700))
-            time.sleep(random.uniform(1.0, 2.0))
-        except Exception:
-            pass
-
-        already = False
-        already_selectors = [
-            'ytd-subscribe-button-renderer button:has-text("Subscribed")',
-            'yt-subscribe-button-view-model button:has-text("Subscribed")',
-            'button:has-text("مشترك")',
-            'button[aria-label*="Unsubscribe"]',
-            'button[aria-label*="إلغاء الاشتراك"]',
-        ]
-        for sel in already_selectors:
-            try:
-                if page.locator(sel).count() > 0:
-                    already = True
-                    break
-            except Exception:
-                pass
-
-        if already:
-            browser.close()
-            return True, 200, "already subscribed"
-
-        clicked = False
-        selectors = [
-            'ytd-subscribe-button-renderer button',
-            'yt-subscribe-button-view-model button',
-            '#subscribe-button button',
-            'button[aria-label*="Subscribe"]',
-            'button[aria-label*="اشتراك"]',
-            'button:has-text("Subscribe")',
-            'button:has-text("الاشتراك")',
-            'button:has-text("اشترك")',
-        ]
-        for sel in selectors:
-            try:
-                loc = page.locator(sel).first
-                if loc.is_visible(timeout=4000):
-                    loc.click()
-                    clicked = True
-                    break
-            except Exception:
-                pass
-
-        if not clicked:
-            browser.close()
-            return False, 404, "subscribe button not found"
-
-        time.sleep(random.uniform(2.0, 4.0))
-        browser.close()
-        return True, 200, "subscribed via browser"
+    msg = r.text[:200]
+    if browser_err:
+        msg += f" | browser_err={browser_err[:120]}"
+    return r.status_code == 200, r.status_code, msg
 
 
 def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
