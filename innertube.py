@@ -1,5 +1,6 @@
 import os
 import time
+import random
 import hashlib
 import re
 import requests
@@ -13,7 +14,6 @@ DEFAULT_UA = (
 )
 CONSENT_COOKIE = "CONSENT=YES+cb.20210328-17-p0.en+FX+123"
 
-# الرابط الداخلي لخدمة poToken مكتوب مباشرة داخل الملف
 DEFAULT_POT_URL = "http://bgutil-ytdlp-pot-provider.railway.internal:4416"
 POT_PROVIDER_URL = (os.environ.get("POT_PROVIDER_URL") or DEFAULT_POT_URL).strip()
 
@@ -122,10 +122,6 @@ def _headers(account, origin, referer, extra=None, client_name="1", client_versi
 
 
 def set_subscriptions_public(account: dict, proxy_url: str = None) -> bool:
-    """
-    محاولة جعل الاشتراكات عامة عن طريق تعطيل خيار
-    'Keep all my subscriptions private' في إعدادات الحساب.
-    """
     visitor = extract_visitor_data(account["cookie"])
     headers = _headers(
         account,
@@ -133,14 +129,11 @@ def set_subscriptions_public(account: dict, proxy_url: str = None) -> bool:
         "https://www.youtube.com/account",
         {"Content-Type": "application/json"},
     )
-
-    #settingItemId المحتمل لخيار الاشتراكات الخاصة
     payload = {
         "context": _context_web(visitor),
         "settingItemId": "SUBSCRIPTIONS_PRIVATE",
         "newValue": {"boolValue": False},
     }
-
     try:
         r = requests.post(
             "https://www.youtube.com/youtubei/v1/account/set_setting?prettyPrint=false",
@@ -154,6 +147,52 @@ def set_subscriptions_public(account: dict, proxy_url: str = None) -> bool:
     except Exception:
         pass
     return False
+
+
+def get_latest_video_id(channel_id: str, account: dict = None, proxy_url: str = None) -> str:
+    """جلب آخر فيديو منشور بالقناة عبر InnerTube (مع احتياط RSS)."""
+    proxies = _proxies(proxy_url)
+    visitor = extract_visitor_data(account["cookie"]) if account else ""
+
+    # 1) InnerTube: تبويب الفيديوهات (Videos tab)
+    try:
+        headers = {"User-Agent": DEFAULT_UA, "Content-Type": "application/json", "Cookie": CONSENT_COOKIE}
+        if account:
+            headers = _headers(account, "https://www.youtube.com", f"https://www.youtube.com/channel/{channel_id}", {"Content-Type": "application/json"})
+        r = requests.post(
+            "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            json={
+                "context": _context_web(visitor),
+                "browseId": channel_id,
+                "params": "EgZ2aWRlb3PyBgQKAjoA",
+            },
+            headers=headers,
+            proxies=proxies,
+            timeout=20,
+        )
+        if r.status_code == 200:
+            m = re.search(r'"videoId":"([A-Za-z0-9_-]{11})"', r.text)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+
+    # 2) احتياط: RSS feed للقناة
+    try:
+        r = requests.get(
+            f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}",
+            headers={"User-Agent": DEFAULT_UA, "Cookie": CONSENT_COOKIE},
+            proxies=proxies,
+            timeout=20,
+        )
+        if r.status_code == 200:
+            m = re.search(r"<yt:videoId>([A-Za-z0-9_-]{11})</yt:videoId>", r.text)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+
+    return ""
 
 
 def _resolve_once(url: str, query: str, proxy_url: str = None):
@@ -264,10 +303,83 @@ def extract_video_id(target: str) -> str:
     raise ValueError("لم أتعرف على Video ID")
 
 
+def _tracking_url(pt: dict, key: str):
+    v = pt.get(key)
+    if isinstance(v, dict):
+        return v.get("baseUrl")
+    if isinstance(v, str):
+        return v
+    return None
+
+
+def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 5):
+    visitor = extract_visitor_data(account["cookie"])
+    po_token = get_po_token(visitor_data=visitor, video_id=video_id)
+
+    headers = _headers(
+        account,
+        "https://www.youtube.com",
+        f"https://www.youtube.com/watch?v={video_id}",
+        {"Content-Type": "application/json"},
+    )
+    body = {
+        "context": _context_web(visitor),
+        "videoId": video_id,
+        "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}},
+    }
+    if po_token:
+        body["serviceIntegrityDimensions"] = {"poToken": po_token}
+
+    r = requests.post(
+        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+        headers=headers,
+        json=body,
+        proxies=_proxies(proxy_url),
+        timeout=20,
+    )
+    if r.status_code != 200:
+        return False, r.status_code, r.text[:250]
+
+    try:
+        data = r.json()
+    except Exception:
+        return True, 200, "player OK"
+
+    pt = data.get("playbackTracking", {}) or {}
+    playback_url = _tracking_url(pt, "videostatsPlaybackUrl")
+    watchtime_url = _tracking_url(pt, "videostatsWatchtimeUrl")
+    if not playback_url:
+        return True, 200, "no playbackTracking"
+
+    get_headers = _headers(
+        account,
+        "https://www.youtube.com",
+        f"https://www.youtube.com/watch?v={video_id}",
+    )
+    try:
+        requests.get(playback_url, headers=get_headers, proxies=_proxies(proxy_url), timeout=20)
+        time.sleep(max(1, int(watch_seconds)))
+        if watchtime_url:
+            requests.get(watchtime_url, headers=get_headers, proxies=_proxies(proxy_url), timeout=20)
+    except Exception as e:
+        return False, 500, str(e)
+    return True, 200, "watch ping sent"
+
+
 def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
-    # أولاً: محاولة جعل الاشتراكات عامة (تلقائياً)
+    # 1) جعل الاشتراكات عامة
     set_subscriptions_public(account, proxy_url)
 
+    # 2) زيارة القناة + مشاهدة آخر فيديو لثواني (محاكاة بشرية)
+    latest_video = get_latest_video_id(channel_id, account, proxy_url)
+    if latest_video:
+        try:
+            watch_video(account, latest_video, proxy_url, watch_seconds=random.randint(3, 7))
+        except Exception:
+            pass
+        time.sleep(random.uniform(1.5, 3.5))
+
+    # 3) تنفيذ الاشتراك
     visitor = extract_visitor_data(account["cookie"])
     po_token = get_po_token(visitor_data=visitor)
 
@@ -320,66 +432,3 @@ def like_video(account: dict, video_id: str, proxy_url: str = None):
         timeout=20,
     )
     return r.status_code == 200, r.status_code, r.text[:250]
-
-
-def _tracking_url(pt: dict, key: str):
-    v = pt.get(key)
-    if isinstance(v, dict):
-        return v.get("baseUrl")
-    if isinstance(v, str):
-        return v
-    return None
-
-
-def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 10):
-    visitor = extract_visitor_data(account["cookie"])
-    po_token = get_po_token(visitor_data=visitor, video_id=video_id)
-
-    headers = _headers(
-        account,
-        "https://www.youtube.com",
-        f"https://www.youtube.com/watch?v={video_id}",
-        {"Content-Type": "application/json"},
-    )
-    body = {
-        "context": _context_web(visitor),
-        "videoId": video_id,
-        "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}},
-    }
-    if po_token:
-        body["serviceIntegrityDimensions"] = {"poToken": po_token}
-
-    r = requests.post(
-        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-        headers=headers,
-        json=body,
-        proxies=_proxies(proxy_url),
-        timeout=20,
-    )
-    if r.status_code != 200:
-        return False, r.status_code, r.text[:250]
-
-    try:
-        data = r.json()
-    except Exception:
-        return True, 200, "player OK"
-
-    pt = data.get("playbackTracking", {}) or {}
-    playback_url = _tracking_url(pt, "videostatsPlaybackUrl")
-    watchtime_url = _tracking_url(pt, "videostatsWatchtimeUrl")
-    if not playback_url:
-        return True, 200, "no playbackTracking"
-
-    get_headers = _headers(
-        account,
-        "https://www.youtube.com",
-        f"https://www.youtube.com/watch?v={video_id}",
-    )
-    try:
-        requests.get(playback_url, headers=get_headers, proxies=_proxies(proxy_url), timeout=20)
-        time.sleep(max(1, int(watch_seconds)))
-        if watchtime_url:
-            requests.get(watchtime_url, headers=get_headers, proxies=_proxies(proxy_url), timeout=20)
-    except Exception as e:
-        return False, 500, str(e)
-    return True, 200, "watch ping sent"
