@@ -1,3 +1,4 @@
+import os
 import time
 import hashlib
 import re
@@ -11,6 +12,7 @@ DEFAULT_UA = (
     "Chrome/124.0.0.0 Safari/537.36"
 )
 CONSENT_COOKIE = "CONSENT=YES+cb.20210328-17-p0.en+FX+123"
+POT_PROVIDER_URL = os.environ.get("POT_PROVIDER_URL", "").strip()
 
 
 def extract_sapisid(cookie_str: str) -> str:
@@ -42,18 +44,27 @@ def _proxies(proxy_url):
     return {"http": proxy_url, "https": proxy_url}
 
 
-def _context_tv(visitor_data=""):
-    ctx = {
-        "client": {
-            "clientName": "TVHTML5",
-            "clientVersion": TV_VERSION,
-            "hl": "en",
-            "gl": "US",
+def get_po_token(visitor_data: str = "", video_id: str = "") -> str:
+    if not POT_PROVIDER_URL:
+        return ""
+    try:
+        payload = {
+            "client": "WEB",
+            "visitor_data": visitor_data,
         }
-    }
-    if visitor_data:
-        ctx["client"]["visitorData"] = visitor_data
-    return ctx
+        if video_id:
+            payload["video_id"] = video_id
+        r = requests.post(
+            f"{POT_PROVIDER_URL.rstrip('/')}/get_pot",
+            json=payload,
+            timeout=15,
+        )
+        if r.status_code == 200:
+            data = r.json()
+            return data.get("po_token") or data.get("poToken") or ""
+    except Exception:
+        pass
+    return ""
 
 
 def _context_web(visitor_data=""):
@@ -70,7 +81,21 @@ def _context_web(visitor_data=""):
     return ctx
 
 
-def _headers(account, origin, referer, extra=None, client_name="7", client_version=TV_VERSION):
+def _context_tv(visitor_data=""):
+    ctx = {
+        "client": {
+            "clientName": "TVHTML5",
+            "clientVersion": TV_VERSION,
+            "hl": "en",
+            "gl": "US",
+        }
+    }
+    if visitor_data:
+        ctx["client"]["visitorData"] = visitor_data
+    return ctx
+
+
+def _headers(account, origin, referer, extra=None, client_name="1", client_version=WEB_VERSION):
     cookie = account["cookie"]
     ua = account.get("user_agent") or DEFAULT_UA
     authuser = str(account.get("authuser", "0"))
@@ -98,7 +123,6 @@ def _headers(account, origin, referer, extra=None, client_name="7", client_versi
 
 def _resolve_once(url: str, query: str, proxy_url: str = None):
     proxies = _proxies(proxy_url)
-
     m_direct = re.search(r"/channel/(UC[a-zA-Z0-9_-]{22})", url)
     if m_direct:
         return m_direct.group(1)
@@ -167,7 +191,6 @@ def _resolve_once(url: str, query: str, proxy_url: str = None):
                 return m.group(1)
     except Exception:
         pass
-
     return None
 
 
@@ -175,7 +198,6 @@ def resolve_channel_id(target: str, proxy_url: str = None) -> str:
     target = target.strip()
     if re.fullmatch(r"UC[a-zA-Z0-9_-]{22}", target):
         return target
-
     if target.startswith("@"):
         url = f"https://www.youtube.com/{target}"
         query = target
@@ -209,6 +231,8 @@ def extract_video_id(target: str) -> str:
 
 def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
     visitor = extract_visitor_data(account["cookie"])
+    po_token = get_po_token(visitor_data=visitor)
+
     headers = _headers(
         account,
         "https://www.youtube.com",
@@ -216,9 +240,19 @@ def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
         {"Content-Type": "application/json"},
     )
     body = {
-        "context": _context_tv(visitor),
+        "context": _context_web(visitor),
         "channelIds": [channel_id],
+        "snippet": {
+            "resourceId": {
+                "kind": "youtube#channel",
+                "channelId": channel_id,
+            },
+            "subscriptionStatus": "public",
+        },
     }
+    if po_token:
+        body["serviceIntegrityDimensions"] = {"poToken": po_token}
+
     r = requests.post(
         "https://www.youtube.com/youtubei/v1/subscription/subscribe?prettyPrint=false",
         headers=headers,
@@ -231,6 +265,8 @@ def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
 
 def like_video(account: dict, video_id: str, proxy_url: str = None):
     visitor = extract_visitor_data(account["cookie"])
+    po_token = get_po_token(visitor_data=visitor, video_id=video_id)
+
     headers = _headers(
         account,
         "https://www.youtube.com",
@@ -241,6 +277,9 @@ def like_video(account: dict, video_id: str, proxy_url: str = None):
         "context": _context_tv(visitor),
         "target": {"videoId": video_id},
     }
+    if po_token:
+        body["serviceIntegrityDimensions"] = {"poToken": po_token}
+
     r = requests.post(
         "https://www.youtube.com/youtubei/v1/like/like?prettyPrint=false",
         headers=headers,
@@ -262,6 +301,8 @@ def _tracking_url(pt: dict, key: str):
 
 def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_seconds: int = 10):
     visitor = extract_visitor_data(account["cookie"])
+    po_token = get_po_token(visitor_data=visitor, video_id=video_id)
+
     headers = _headers(
         account,
         "https://www.youtube.com",
@@ -273,6 +314,9 @@ def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_secon
         "videoId": video_id,
         "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}},
     }
+    if po_token:
+        body["serviceIntegrityDimensions"] = {"poToken": po_token}
+
     r = requests.post(
         "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
         headers=headers,
@@ -282,6 +326,7 @@ def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_secon
     )
     if r.status_code != 200:
         return False, r.status_code, r.text[:250]
+
     try:
         data = r.json()
     except Exception:
@@ -297,8 +342,6 @@ def watch_video(account: dict, video_id: str, proxy_url: str = None, watch_secon
         account,
         "https://www.youtube.com",
         f"https://www.youtube.com/watch?v={video_id}",
-        client_name="1",
-        client_version=WEB_VERSION,
     )
     try:
         requests.get(playback_url, headers=get_headers, proxies=_proxies(proxy_url), timeout=20)
