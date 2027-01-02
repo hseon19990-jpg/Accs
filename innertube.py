@@ -51,10 +51,7 @@ def get_po_token(visitor_data: str = "", video_id: str = "") -> str:
     if not POT_PROVIDER_URL:
         return ""
     try:
-        payload = {
-            "client": "WEB",
-            "visitor_data": visitor_data,
-        }
+        payload = {"client": "WEB", "visitor_data": visitor_data}
         if video_id:
             payload["video_id"] = video_id
         r = requests.post(
@@ -122,6 +119,41 @@ def _headers(account, origin, referer, extra=None, client_name="1", client_versi
     if extra:
         headers.update(extra)
     return headers
+
+
+def set_subscriptions_public(account: dict, proxy_url: str = None) -> bool:
+    """
+    محاولة جعل الاشتراكات عامة عن طريق تعطيل خيار
+    'Keep all my subscriptions private' في إعدادات الحساب.
+    """
+    visitor = extract_visitor_data(account["cookie"])
+    headers = _headers(
+        account,
+        "https://www.youtube.com",
+        "https://www.youtube.com/account",
+        {"Content-Type": "application/json"},
+    )
+
+    #settingItemId المحتمل لخيار الاشتراكات الخاصة
+    payload = {
+        "context": _context_web(visitor),
+        "settingItemId": "SUBSCRIPTIONS_PRIVATE",
+        "newValue": {"boolValue": False},
+    }
+
+    try:
+        r = requests.post(
+            "https://www.youtube.com/youtubei/v1/account/set_setting?prettyPrint=false",
+            headers=headers,
+            json=payload,
+            proxies=_proxies(proxy_url),
+            timeout=20,
+        )
+        if r.status_code == 200:
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _resolve_once(url: str, query: str, proxy_url: str = None):
@@ -233,6 +265,9 @@ def extract_video_id(target: str) -> str:
 
 
 def subscribe_account(account: dict, channel_id: str, proxy_url: str = None):
+    # أولاً: محاولة جعل الاشتراكات عامة (تلقائياً)
+    set_subscriptions_public(account, proxy_url)
+
     visitor = extract_visitor_data(account["cookie"])
     po_token = get_po_token(visitor_data=visitor)
 
