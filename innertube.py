@@ -12,7 +12,10 @@ DEFAULT_UA = (
     "Chrome/124.0.0.0 Safari/537.36"
 )
 CONSENT_COOKIE = "CONSENT=YES+cb.20210328-17-p0.en+FX+123"
-POT_PROVIDER_URL = os.environ.get("POT_PROVIDER_URL", "").strip()
+
+# الرابط الداخلي لخدمة poToken مكتوب مباشرة داخل الملف
+DEFAULT_POT_URL = "http://bgutil-ytdlp-pot-provider.railway.internal:4416"
+POT_PROVIDER_URL = (os.environ.get("POT_PROVIDER_URL") or DEFAULT_POT_URL).strip()
 
 
 def extract_sapisid(cookie_str: str) -> str:
