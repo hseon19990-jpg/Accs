@@ -18,12 +18,17 @@ CONSENT_COOKIE = "CONSENT=YES+cb.20210328-17-p0.en+FX+123"
 DEFAULT_POT_URL = "http://bgutil-ytdlp-pot-provider.railway.internal:4416"
 POT_PROVIDER_URL = (os.environ.get("POT_PROVIDER_URL") or DEFAULT_POT_URL).strip()
 
-AUTH_COOKIE_NAMES = {
+# كوكيز الجلسة الأساسية: لا نلمسها أبداً
+CORE_AUTH_COOKIES = {
     "SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO",
     "__Secure-1PSID", "__Secure-3PSID",
     "__Secure-1PAPISID", "__Secure-3PAPISID",
-    "__Secure-1PSIDCC", "__Secure-3PSIDCC",
+}
+
+# كوكيز تدور وتتجدد تلقائياً: نحدّثها فقط إذا غير فارغة
+ROTATING_COOKIES = {
     "__Secure-1PSIDTS", "__Secure-3PSIDTS",
+    "__Secure-1PSIDCC", "__Secure-3PSIDCC",
 }
 
 BLOCKED_DOMAINS = (
@@ -300,7 +305,7 @@ def _cookie_string_to_playwright(cookie_str: str):
             has_pref = True
 
         is_samesite_none = name.startswith("__Secure-3") or name == "LOGIN_INFO"
-        is_httponly = name in AUTH_COOKIE_NAMES
+        is_httponly = name in CORE_AUTH_COOKIES or name in ROTATING_COOKIES
 
         base = {
             "name": name,
@@ -315,7 +320,7 @@ def _cookie_string_to_playwright(cookie_str: str):
             cookies.append({**base, "domain": "www.youtube.com"})
             continue
 
-        if name in AUTH_COOKIE_NAMES:
+        if name in CORE_AUTH_COOKIES or name in ROTATING_COOKIES:
             cookies.append({**base, "domain": ".youtube.com"})
             cookies.append({**base, "domain": ".google.com"})
         else:
@@ -338,45 +343,54 @@ def _cookie_string_to_playwright(cookie_str: str):
     return cookies
 
 
-def _merge_context_cookies(account: dict, context):
+def _merge_context_cookies_safe(account: dict, context, is_logged_in: bool):
+    """
+    لا نلمس كوكيز الجلسة الأساسية (CORE_AUTH_COOKIES) إطلاقاً.
+    نحدّث فقط كوكيز التدوير (ROTATING_COOKIES) إذا المتصفح مسجل دخول وقيمها غير فارغة.
+    """
+    if not is_logged_in:
+        return
+
     try:
         old_cookie = account.get("cookie", "")
-        old_fp = extract_sapisid(old_cookie)
         pairs = {}
+        order = []
         for part in old_cookie.split(";"):
             k, sep, v = part.strip().partition("=")
             if sep and k.strip():
-                pairs[k.strip()] = v.strip()
+                kk = k.strip()
+                if kk not in pairs:
+                    order.append(kk)
+                pairs[kk] = v.strip()
 
+        changed = False
         for c in context.cookies():
             name = c.get("name", "").strip()
             value = c.get("value", "")
-            if not name:
+            if not name or not value:
                 continue
-            domain = c.get("domain", "")
-            if "youtube.com" in domain or "google.com" in domain:
-                pairs[name] = value
+            if name in ROTATING_COOKIES:
+                if pairs.get(name) != value:
+                    pairs[name] = value
+                    if name not in order:
+                        order.append(name)
+                    changed = True
 
-        ordered = []
-        for k in AUTH_COOKIE_NAMES:
-            if k in pairs:
-                ordered.append(f"{k}={pairs[k]}")
-        for k, v in pairs.items():
-            if k not in AUTH_COOKIE_NAMES:
-                ordered.append(f"{k}={v}")
+        if not changed:
+            return
 
-        new_cookie = "; ".join(ordered)
+        new_cookie = "; ".join(f"{k}={pairs[k]}" for k in order if k in pairs)
         extract_sapisid(new_cookie)
         account["cookie"] = new_cookie
 
         try:
             import store
+            old_fp = extract_sapisid(old_cookie)
             accs = store.load_accounts()
             for a in accs:
                 try:
                     if extract_sapisid(a.get("cookie", "")) == old_fp:
                         a["cookie"] = new_cookie
-                        a["user_agent"] = account.get("user_agent") or a.get("user_agent")
                         break
                 except Exception:
                     continue
@@ -410,7 +424,7 @@ def _route_handler(route, request, block_media=True):
             route.abort()
             return
 
-        if rtype in ("image", "font"):
+        if rtype in ("image", "font", "beacon"):
             route.abort()
             return
 
@@ -457,6 +471,7 @@ def _new_browser_context(p, account, proxy_url, block_media=True):
         viewport={"width": 1366, "height": 768},
         locale="en-US",
         timezone_id="UTC",
+        service_workers="block",
         extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
     )
     context.add_init_script(
@@ -465,6 +480,17 @@ def _new_browser_context(p, account, proxy_url, block_media=True):
     context.route("**/*", lambda route, request: _route_handler(route, request, block_media=block_media))
     context.add_cookies(_cookie_string_to_playwright(account["cookie"]))
     return browser, context
+
+
+def _safe_goto(page, url, timeout=20000):
+    try:
+        page.goto(url, wait_until="commit", timeout=timeout)
+        return True, None
+    except Exception as e:
+        msg = str(e)
+        if "Timeout" in msg or "timeout" in msg:
+            return False, "proxy_timeout"
+        return False, f"goto_error: {msg[:120]}"
 
 
 def _dismiss_overlays(page):
@@ -479,15 +505,13 @@ def _dismiss_overlays(page):
         'button:has-text("رفض الكل")',
         'button[aria-label="Close"]',
     ]
-    for _ in range(3):
-        clicked = False
+    for _ in range(2):
         for sel in selectors:
             try:
                 loc = page.locator(sel).first
-                if loc.is_visible(timeout=800):
+                if loc.is_visible(timeout=600):
                     loc.click()
-                    time.sleep(0.5)
-                    clicked = True
+                    time.sleep(0.4)
                     break
             except Exception:
                 pass
@@ -504,35 +528,49 @@ def _dismiss_overlays(page):
             }""")
         except Exception:
             pass
-        if not clicked:
-            time.sleep(0.4)
 
 
 def _check_blocked_or_logged_out(page):
     url = (page.url or "").lower()
     if "accounts.google.com" in url or "servicelogin" in url:
-        return "logged_out_or_redirect_accounts"
+        return "logged_out_redirect_accounts"
     if "google.com/sorry" in url or "captcha" in url:
         return f"blocked_captcha:{page.url[:120]}"
     if "consent.youtube.com" in url:
         return "consent_page"
 
     try:
-        txt = (page.locator("body").inner_text(timeout=1500) or "")[:600]
+        txt = (page.locator("body").inner_text(timeout=1200) or "")[:500]
     except Exception:
         txt = ""
     if "Sign in to confirm you" in txt or "unusual traffic" in txt or "not a bot" in txt:
-        return f"blocked_captcha_text:{txt[:100]}"
+        return f"blocked_captcha_text:{txt[:80]}"
     return None
 
 
-def _is_logged_in(page):
+def _is_logged_in(page) -> bool:
     try:
-        if page.locator('#avatar-btn, ytd-topbar-menu-button-renderer, button[aria-label*="Account"], button[aria-label*="الحساب"]').count() > 0:
+        if page.locator(
+            '#avatar-btn, ytd-topbar-menu-button-renderer, '
+            'button[aria-label*="Account"], button[aria-label*="الحساب"], '
+            'ytd-masthead #end button#avatar-btn'
+        ).count() > 0:
             return True
     except Exception:
         pass
     return False
+
+
+def _wait_logged_in(page, timeout_s=10) -> bool:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if _is_logged_in(page):
+            return True
+        try:
+            page.wait_for_timeout(400)
+        except Exception:
+            time.sleep(0.4)
+    return _is_logged_in(page)
 
 
 def _get_header_subscribe_button(page):
@@ -549,9 +587,6 @@ def _get_header_subscribe_button(page):
         "ytd-subscribe-button-renderer button",
         "button[aria-label*='Subscribe']",
         "button[aria-label*='اشتراك']",
-        "button:has-text('Subscribe')",
-        "button:has-text('الاشتراك')",
-        "button:has-text('اشترك')",
     ]
     for sel in selectors:
         try:
@@ -561,14 +596,13 @@ def _get_header_subscribe_button(page):
         except Exception:
             continue
 
-    # بحث JS احتياطي في الهيدر عن زر نصه Subscribe/Subscribed
     try:
         handle = page.evaluate_handle("""() => {
             const roots = [
-                document.querySelector('#page-header'),
                 document.querySelector('yt-page-header-view-model'),
                 document.querySelector('ytd-tabbed-page-header'),
                 document.querySelector('ytd-c4-tabbed-header-renderer'),
+                document.querySelector('#page-header'),
                 document.querySelector('ytd-channel-header-renderer'),
                 document.body
             ].filter(Boolean);
@@ -576,9 +610,7 @@ def _get_header_subscribe_button(page):
             for (const root of roots) {
                 for (const b of root.querySelectorAll('button, tp-yt-paper-button')) {
                     const t = ((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).toLowerCase();
-                    if (words.some(w => t.includes(w))) {
-                        return b;
-                    }
+                    if (words.some(w => t.includes(w))) return b;
                 }
             }
             return null;
@@ -588,7 +620,6 @@ def _get_header_subscribe_button(page):
             return element
     except Exception:
         pass
-
     return None
 
 
@@ -624,7 +655,7 @@ def _get_header_subscribe_state(btn):
     return "unknown"
 
 
-def _wait_header(page, timeout_s=20):
+def _wait_header(page, timeout_s=18):
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         _dismiss_overlays(page)
@@ -634,7 +665,10 @@ def _wait_header(page, timeout_s=20):
         btn = _get_header_subscribe_button(page)
         if btn is not None:
             return btn, None
-        time.sleep(0.6)
+        try:
+            page.wait_for_timeout(500)
+        except Exception:
+            time.sleep(0.5)
     return None, "header subscribe button not found"
 
 
@@ -646,38 +680,48 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
         try:
             page = context.new_page()
             url = f"https://www.youtube.com/channel/{channel_id}"
-            page.goto(url, wait_until="domcontentloaded", timeout=30000)
-            time.sleep(random.uniform(1.5, 2.5))
+            ok, err = _safe_goto(page, url, timeout=20000)
+            if not ok:
+                print(f"[SUB DIAG] goto_fail={err} url={url}", flush=True)
+                return False, 504, err
+
+            time.sleep(random.uniform(1.0, 1.8))
             _dismiss_overlays(page)
 
-            btn, err = _wait_header(page, timeout_s=20)
+            if not _wait_logged_in(page, timeout_s=10):
+                print(f"[SUB DIAG] logged_in=False url={page.url}", flush=True)
+                return False, 401, "cookies_expired_or_invalid_reexport_needed"
+
+            block = _check_blocked_or_logged_out(page)
+            if block:
+                print(f"[SUB DIAG] block={block} url={page.url}", flush=True)
+                return False, 403, block
+
+            btn, err = _wait_header(page, timeout_s=18)
             if err:
                 title = ""
                 try:
                     title = page.title()
                 except Exception:
                     pass
-                logged = _is_logged_in(page)
-                print(
-                    f"[SUB DIAG] err={err} url={page.url} title={title[:60]} logged_in={logged}",
-                    flush=True,
-                )
-                status = 401 if not logged else 404
-                return False, status, f"{err} | logged_in={logged} | url={page.url[:80]} | title={title[:40]}"
+                print(f"[SUB DIAG] err={err} url={page.url} title={title[:50]}", flush=True)
+                return False, 404, f"{err} | url={page.url[:70]} | title={title[:40]}"
 
             state = _get_header_subscribe_state(btn)
-            print(f"[SUB DIAG] before state={state} url={page.url}", flush=True)
+            print(f"[SUB DIAG] before state={state}", flush=True)
 
             if state == "subscribed":
-                page.reload(wait_until="domcontentloaded", timeout=20000)
-                time.sleep(1.2)
-                _dismiss_overlays(page)
-                btn2, err2 = _wait_header(page, timeout_s=12)
-                state2 = _get_header_subscribe_state(btn2)
-                if state2 == "subscribed":
-                    _merge_context_cookies(account, context)
-                    return True, 200, "already subscribed (verified)"
-                state = state2
+                ok2, err2 = _safe_goto(page, url, timeout=15000)
+                if ok2:
+                    time.sleep(1.0)
+                    _dismiss_overlays(page)
+                    _wait_logged_in(page, timeout_s=6)
+                    btn2, _ = _wait_header(page, timeout_s=10)
+                    state2 = _get_header_subscribe_state(btn2)
+                    if state2 == "subscribed":
+                        _merge_context_cookies_safe(account, context, True)
+                        return True, 200, "already subscribed (verified)"
+                return False, 409, "state_unknown_after_reload"
 
             try:
                 btn = _get_header_subscribe_button(page)
@@ -695,28 +739,34 @@ def _browser_subscribe(account: dict, channel_id: str, proxy_url: str = None):
                     return d ? (d.innerText || '').slice(0, 200) : '';
                 }""")
                 if dialog_text and any(w in dialog_text.lower() for w in ("verify", "captcha", "robot", "sign in", "تحقق", "روبوت")):
-                    print(f"[SUB DIAG] verify dialog: {dialog_text[:120]}", flush=True)
-                    return False, 403, f"verify_dialog: {dialog_text[:120]}"
+                    print(f"[SUB DIAG] verify dialog: {dialog_text[:100]}", flush=True)
+                    return False, 403, f"verify_dialog: {dialog_text[:100]}"
             except Exception:
                 pass
 
-            page.reload(wait_until="domcontentloaded", timeout=20000)
-            time.sleep(random.uniform(1.2, 2.0))
+            ok3, err3 = _safe_goto(page, url, timeout=15000)
+            if not ok3:
+                return False, 504, f"reload_fail: {err3}"
+
+            time.sleep(random.uniform(1.0, 1.8))
             _dismiss_overlays(page)
+
+            if not _wait_logged_in(page, timeout_s=6):
+                return False, 401, "logged_out_after_reload"
 
             block = _check_blocked_or_logged_out(page)
             if block:
-                return False, 401, block
+                return False, 403, block
 
-            btn_after, err_after = _wait_header(page, timeout_s=12)
+            btn_after, _ = _wait_header(page, timeout_s=10)
             state_after = _get_header_subscribe_state(btn_after)
-            _merge_context_cookies(account, context)
-            print(f"[SUB DIAG] after reload state={state_after} err={err_after}", flush=True)
+            _merge_context_cookies_safe(account, context, True)
+            print(f"[SUB DIAG] after reload state={state_after}", flush=True)
 
             if state_after == "subscribed":
                 return True, 200, "subscribed (verified after reload)"
 
-            return False, 429, f"shadow_blocked (reverted to {state_after} after reload)"
+            return False, 429, f"shadow_blocked (reverted to {state_after})"
         finally:
             try:
                 browser.close()
@@ -733,18 +783,23 @@ def _browser_watch(account: dict, video_id: str, proxy_url: str = None, watch_se
         browser, context = _new_browser_context(p, account, proxy_url, block_media=False)
         try:
             page = context.new_page()
-            page.goto(
-                f"https://www.youtube.com/watch?v={video_id}",
-                wait_until="domcontentloaded",
-                timeout=30000,
-            )
-            time.sleep(random.uniform(2.0, 3.0))
+            url = f"https://www.youtube.com/watch?v={video_id}"
+            ok, err = _safe_goto(page, url, timeout=20000)
+            if not ok:
+                print(f"[WATCH DIAG] goto_fail={err} url={url}", flush=True)
+                return False, 504, err
+
+            time.sleep(random.uniform(1.2, 2.0))
             _dismiss_overlays(page)
+
+            if not _wait_logged_in(page, timeout_s=10):
+                print(f"[WATCH DIAG] logged_in=False url={page.url}", flush=True)
+                return False, 401, "cookies_expired_or_invalid_reexport_needed"
 
             block = _check_blocked_or_logged_out(page)
             if block:
                 print(f"[WATCH DIAG] block={block} url={page.url}", flush=True)
-                return False, 401, block
+                return False, 403, block
 
             try:
                 page.locator("video").first.wait_for(timeout=12000)
@@ -792,7 +847,7 @@ def _browser_watch(account: dict, video_id: str, proxy_url: str = None, watch_se
                     pass
                 time.sleep(1.5)
 
-            _merge_context_cookies(account, context)
+            _merge_context_cookies_safe(account, context, True)
             print(f"[WATCH DIAG] done max_time={max_time:.1f}s", flush=True)
 
             if max_time >= 5:
